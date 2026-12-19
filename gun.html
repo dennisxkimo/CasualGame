@@ -1,0 +1,1217 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>火柴人定點射擊遊戲 - 空投補給版</title>
+<style>
+  * {
+    box-sizing: border-box;
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    background-color: #111;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    overflow: hidden;
+    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    touch-action: none;
+  }
+  canvas {
+    background-color: #e8e4d8;
+    border: 3px solid #444;
+    cursor: crosshair;
+    box-shadow: 0 0 25px rgba(0,0,0,0.9);
+    display: block;
+  }
+</style>
+</head>
+<body>
+
+<canvas id="gameCanvas" width="800" height="500"></canvas>
+
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+
+const GAME_WIDTH = 800;
+const GAME_HEIGHT = 500;
+
+// 右側三個圓形按鈕設定
+const grenadeBtn = {
+  x: 735,
+  y: 115,
+  r: 38
+};
+
+const flashBtn = {
+  x: 735,
+  y: 225,
+  r: 38
+};
+
+const reloadBtn = {
+  x: 735,
+  y: 345,
+  r: 42
+};
+
+// 正中央 Start 按鈕設定
+const startBtn = {
+  x: GAME_WIDTH / 2 - 110,
+  y: GAME_HEIGHT / 2 - 10,
+  w: 220,
+  h: 64
+};
+
+// 響應式畫面調整函式
+function resizeCanvas() {
+  const winW = window.innerWidth;
+  const winH = window.innerHeight;
+  const aspect = GAME_WIDTH / GAME_HEIGHT;
+
+  let drawW = winW;
+  let drawH = winW / aspect;
+
+  if (drawH > winH) {
+    drawH = winH;
+    drawW = winH * aspect;
+  }
+
+  canvas.style.width = `${Math.floor(drawW)}px`;
+  canvas.style.height = `${Math.floor(drawH)}px`;
+}
+window.addEventListener('resize', resizeCanvas);
+window.addEventListener('orientationchange', resizeCanvas);
+resizeCanvas();
+
+// 遊戲核心狀態
+let isStarted = false;
+let score = 0;
+let maxHp = 5;
+let hp = 5;
+let maxAmmo = 6;
+let ammo = 6;
+let isGameOver = false;
+
+// 戰術道具數量制 (開局各 2 個，最高可累積至 9 個)
+let grenadeCount = 2;
+let flashCount = 2;
+const MAX_TACTICAL = 9;
+
+// 短暫防連點冷卻 (1 秒)
+const THROW_COOLDOWN = 1000;
+let lastGrenadeTime = -1000;
+let lastFlashTime = -1000;
+
+// Reload 狀態變數 (1.5 秒)
+let isReloading = false;
+let reloadStartTime = 0;
+const RELOAD_DURATION = 1500;
+let lastTickStage = 0;
+
+// 全畫面閃光與震動特效計時
+let damageFlash = 0;
+let whiteFlash = 0;
+let shakeTime = 0;
+
+let enemies = [];
+let apples = [];
+let crates = []; // 空投武器箱陣列
+let effects = [];
+
+let spawnTimer = 0;
+let spawnInterval = 85;
+let appleTimer = 0;
+let crateTimer = 0;
+
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+
+// 音效合成器
+const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+function playSound(type) {
+  if (audioCtx.state === 'suspended') audioCtx.resume();
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.connect(gain);
+  gain.connect(audioCtx.destination);
+  const now = audioCtx.currentTime;
+
+  if (type === 'start') {
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(440, now);
+    osc.frequency.setValueAtTime(660, now + 0.08);
+    gain.gain.setValueAtTime(0.22, now);
+    gain.gain.exponentialRampToValueAtTime(0.01, now + 0.22);
+    osc.start(now);
+    osc.stop(now + 0.22);
+  } else if (type === 'shoot') {
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(190, now);
+    osc.frequency.exponentialRampToValueAtTime(35, now + 0.09);
+    gain.gain.setValueAtTime(0.22, now);
+    gain.gain.exponentialRampToValueAtTime(0.01, now + 0.09);
+    osc.start(now);
+    osc.stop(now + 0.09);
+  } else if (type === 'hit') {
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(580, now);
+    osc.frequency.exponentialRampToValueAtTime(120, now + 0.12);
+    gain.gain.setValueAtTime(0.25, now);
+    gain.gain.exponentialRampToValueAtTime(0.01, now + 0.12);
+    osc.start(now);
+    osc.stop(now + 0.12);
+  } else if (type === 'empty') {
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(800, now);
+    osc.frequency.exponentialRampToValueAtTime(300, now + 0.03);
+    gain.gain.setValueAtTime(0.15, now);
+    gain.gain.exponentialRampToValueAtTime(0.01, now + 0.03);
+    osc.start(now);
+    osc.stop(now + 0.03);
+  } else if (type === 'reloadStart') {
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(220, now);
+    osc.frequency.linearRampToValueAtTime(360, now + 0.08);
+    gain.gain.setValueAtTime(0.2, now);
+    gain.gain.exponentialRampToValueAtTime(0.01, now + 0.08);
+    osc.start(now);
+    osc.stop(now + 0.08);
+  } else if (type === 'reloadTick') {
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(650, now);
+    osc.frequency.exponentialRampToValueAtTime(400, now + 0.04);
+    gain.gain.setValueAtTime(0.12, now);
+    gain.gain.exponentialRampToValueAtTime(0.01, now + 0.04);
+    osc.start(now);
+    osc.stop(now + 0.04);
+  } else if (type === 'reloadDone') {
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(380, now);
+    osc.frequency.setValueAtTime(680, now + 0.06);
+    gain.gain.setValueAtTime(0.2, now);
+    gain.gain.exponentialRampToValueAtTime(0.01, now + 0.15);
+    osc.start(now);
+    osc.stop(now + 0.15);
+  } else if (type === 'hurt') {
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(110, now);
+    osc.frequency.exponentialRampToValueAtTime(25, now + 0.25);
+    gain.gain.setValueAtTime(0.35, now);
+    gain.gain.exponentialRampToValueAtTime(0.01, now + 0.25);
+    osc.start(now);
+    osc.stop(now + 0.25);
+  } else if (type === 'heal') {
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(523, now);
+    osc.frequency.setValueAtTime(784, now + 0.08);
+    gain.gain.setValueAtTime(0.2, now);
+    gain.gain.exponentialRampToValueAtTime(0.01, now + 0.2);
+    osc.start(now);
+    osc.stop(now + 0.2);
+  } else if (type === 'supply') {
+    // 獲得空投補給箱的三連音和弦
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(440, now);
+    osc.frequency.setValueAtTime(554, now + 0.07);
+    osc.frequency.setValueAtTime(659, now + 0.14);
+    gain.gain.setValueAtTime(0.24, now);
+    gain.gain.exponentialRampToValueAtTime(0.01, now + 0.28);
+    osc.start(now);
+    osc.stop(now + 0.28);
+  } else if (type === 'grenade') {
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(140, now);
+    osc.frequency.exponentialRampToValueAtTime(20, now + 0.55);
+    gain.gain.setValueAtTime(0.45, now);
+    gain.gain.exponentialRampToValueAtTime(0.01, now + 0.55);
+    osc.start(now);
+    osc.stop(now + 0.55);
+  } else if (type === 'flashbang') {
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(2600, now);
+    osc.frequency.exponentialRampToValueAtTime(1900, now + 0.45);
+    gain.gain.setValueAtTime(0.28, now);
+    gain.gain.exponentialRampToValueAtTime(0.01, now + 0.45);
+    osc.start(now);
+    osc.stop(now + 0.45);
+  }
+}
+
+// 場景掩體設定
+const covers = [
+  { x: 55,  y: 350, w: 135, h: 150 },
+  { x: 270, y: 320, w: 135, h: 180 },
+  { x: 485, y: 360, w: 135, h: 140 },
+  { x: 160, y: 200, w: 110, h: 20 },
+  { x: 410, y: 180, w: 110, h: 20 }
+];
+
+// 火柴人敵人類別
+class Stickman {
+  constructor(cover) {
+    this.cover = cover;
+    this.x = cover.x + cover.w / 2;
+    this.baseY = cover.y;
+    this.offsetY = 0;
+    this.maxHeight = 75;
+    this.state = 'rising';
+    this.timer = 0;
+    this.aimDuration = 120;
+    this.stunTimer = 0;
+  }
+
+  update() {
+    if (this.state === 'rising') {
+      this.offsetY += 3.5;
+      if (this.offsetY >= this.maxHeight) {
+        this.offsetY = this.maxHeight;
+        this.state = 'aiming';
+      }
+    } else if (this.state === 'aiming') {
+      this.timer++;
+      if (this.timer >= this.aimDuration) {
+        this.shootPlayer();
+        this.state = 'hiding';
+      }
+    } else if (this.state === 'stunned') {
+      this.stunTimer--;
+      if (this.stunTimer <= 0) {
+        this.state = 'aiming';
+        this.timer = 0;
+      }
+    } else if (this.state === 'hiding') {
+      this.offsetY -= 4;
+      if (this.offsetY <= 0) return false;
+    } else if (this.state === 'dead') {
+      this.timer++;
+      this.offsetY -= 6;
+      if (this.timer > 15) return false;
+    }
+    return true;
+  }
+
+  shootPlayer() {
+    if (isGameOver) return;
+    hp--;
+    damageFlash = 15;
+    playSound('hurt');
+    effects.push({
+      x: this.x - 32,
+      y: (this.baseY - this.offsetY) + 38,
+      type: 'enemyFire',
+      life: 12
+    });
+    if (hp <= 0) {
+      hp = 0;
+      isGameOver = true;
+    }
+  }
+
+  draw() {
+    const currentY = this.baseY - this.offsetY;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, GAME_WIDTH, this.baseY);
+    ctx.clip();
+
+    const wobble = this.state === 'stunned' ? Math.sin(performance.now() / 45) * 4 : 0;
+    const drawX = this.x + wobble;
+
+    ctx.strokeStyle = this.state === 'dead' ? '#d9381e' : (this.state === 'stunned' ? '#2980b9' : '#111');
+    ctx.lineWidth = 4;
+    ctx.lineCap = 'round';
+
+    ctx.beginPath();
+    ctx.arc(drawX, currentY + 15, 12, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(drawX, currentY + 27);
+    ctx.lineTo(drawX, currentY + 60);
+    ctx.stroke();
+
+    if (this.state === 'stunned') {
+      ctx.beginPath();
+      ctx.moveTo(drawX, currentY + 35);
+      ctx.lineTo(drawX - 14, currentY + 22);
+      ctx.lineTo(drawX - 6, currentY + 10);
+      ctx.moveTo(drawX, currentY + 35);
+      ctx.lineTo(drawX + 14, currentY + 22);
+      ctx.lineTo(drawX + 6, currentY + 10);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#f1c40f';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.ellipse(drawX, currentY - 3, 14, 4, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    } else {
+      ctx.beginPath();
+      ctx.moveTo(drawX, currentY + 35);
+      ctx.lineTo(drawX - 15, currentY + 42);
+      ctx.lineTo(drawX - 25, currentY + 40);
+      ctx.stroke();
+
+      ctx.fillStyle = '#333';
+      ctx.fillRect(drawX - 32, currentY + 36, 12, 5);
+    }
+
+    if (this.state === 'aiming') {
+      const progress = this.timer / this.aimDuration;
+      const radius = 26 * (1 - progress) + 4;
+      ctx.strokeStyle = progress > 0.7 ? '#ff0000' : 'rgba(255, 140, 0, 0.85)';
+      ctx.lineWidth = progress > 0.7 ? 3 : 2;
+      ctx.beginPath();
+      ctx.arc(drawX - 28, currentY + 38, radius, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
+  checkHit(mx, my) {
+    if (this.state === 'dead' || my > this.baseY) return false;
+    const currentY = this.baseY - this.offsetY;
+    if (mx >= this.x - 25 && mx <= this.x + 25 &&
+        my >= currentY - 8 && my <= currentY + 68) {
+      this.state = 'dead';
+      this.timer = 0;
+      return true;
+    }
+    return false;
+  }
+}
+
+// 補血蘋果類別
+class Apple {
+  constructor() {
+    this.radius = 18;
+    const fromLeft = Math.random() < 0.5;
+    this.x = fromLeft ? -20 : GAME_WIDTH - 110;
+    this.y = 140 + Math.random() * 140;
+    this.vx = fromLeft ? (2.4 + Math.random() * 1.4) : -(2.4 + Math.random() * 1.4);
+    this.vy = -3.5 - Math.random() * 1.5;
+    this.gravity = 0.08;
+    this.collected = false;
+  }
+
+  update() {
+    this.x += this.vx;
+    this.y += this.vy;
+    this.vy += this.gravity;
+    if (this.collected || this.y > GAME_HEIGHT + 30) return false;
+    return true;
+  }
+
+  draw() {
+    ctx.save();
+    ctx.fillStyle = '#e62e2e';
+    ctx.beginPath();
+    ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#800000';
+    ctx.stroke();
+
+    ctx.fillStyle = 'rgba(255,255,255,0.5)';
+    ctx.beginPath();
+    ctx.arc(this.x - 5, this.y - 5, 4, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#2ecc71';
+    ctx.beginPath();
+    ctx.ellipse(this.x + 4, this.y - 18, 7, 4, -Math.PI / 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  checkHit(mx, my) {
+    const dist = Math.hypot(mx - this.x, my - this.y);
+    if (dist <= this.radius + 10) {
+      this.collected = true;
+      return true;
+    }
+    return false;
+  }
+}
+
+// 空投武器箱類別 (降落傘緩降，打中隨機補充 1~3 個手榴彈或閃光彈)
+class SupplyCrate {
+  constructor() {
+    this.w = 40;
+    this.h = 34;
+    // 避開右側按鈕區，從上方隨機水平位置降落
+    this.baseX = 90 + Math.random() * 520;
+    this.x = this.baseX;
+    this.y = -45;
+    this.vy = 1.15 + Math.random() * 0.4; // 降落傘緩慢飄落速度
+    this.swayPhase = Math.random() * Math.PI * 2;
+    this.collected = false;
+  }
+
+  update() {
+    this.y += this.vy;
+    this.swayPhase += 0.045;
+    this.x = this.baseX + Math.sin(this.swayPhase) * 22; // 左右輕微擺盪
+    if (this.collected || this.y > GAME_HEIGHT + 40) return false;
+    return true;
+  }
+
+  draw() {
+    ctx.save();
+    const cx = this.x;
+    const cy = this.y;
+
+    // 1. 降落傘傘蓋
+    ctx.fillStyle = '#f8f9f9';
+    ctx.strokeStyle = '#2c3e50';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(cx, cy - 34, 24, Math.PI, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // 降落傘紅色條紋裝飾
+    ctx.fillStyle = '#e74c3c';
+    ctx.beginPath();
+    ctx.arc(cx, cy - 34, 24, Math.PI * 1.32, Math.PI * 1.68);
+    ctx.lineTo(cx, cy - 34);
+    ctx.closePath();
+    ctx.fill();
+
+    // 2. 降落傘繩索
+    ctx.strokeStyle = '#444';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(cx - 21, cy - 34);
+    ctx.lineTo(cx - 14, cy - this.h / 2);
+    ctx.moveTo(cx + 21, cy - 34);
+    ctx.lineTo(cx + 14, cy - this.h / 2);
+    ctx.stroke();
+
+    // 3. 軍綠色武器木箱本體
+    ctx.fillStyle = '#556b2f';
+    ctx.strokeStyle = '#1e2710';
+    ctx.lineWidth = 2.5;
+    ctx.fillRect(cx - this.w / 2, cy - this.h / 2, this.w, this.h);
+    ctx.strokeRect(cx - this.w / 2, cy - this.h / 2, this.w, this.h);
+
+    // 木箱金屬加固框線
+    ctx.strokeStyle = '#8fbc8f';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(cx - this.w / 2 + 4, cy - this.h / 2 + 4, this.w - 8, this.h - 8);
+
+    // 箱面標誌 "?"
+    ctx.fillStyle = '#f1c40f';
+    ctx.font = 'bold 18px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('?', cx, cy + 6);
+
+    ctx.restore();
+  }
+
+  checkHit(mx, my) {
+    // 判定包含木箱與降落傘上方區域，增加射擊爽快感
+    if (mx >= this.x - this.w / 2 - 8 && mx <= this.x + this.w / 2 + 8 &&
+        my >= this.y - this.h / 2 - 12 && my <= this.y + this.h / 2 + 8) {
+      this.collected = true;
+      return true;
+    }
+    return false;
+  }
+}
+
+// 投擲手榴彈 (消耗 1 個)
+function throwGrenade() {
+  const now = performance.now();
+  if (grenadeCount <= 0 || now - lastGrenadeTime < THROW_COOLDOWN || isGameOver || !isStarted) {
+    playSound('empty');
+    return;
+  }
+  grenadeCount--;
+  lastGrenadeTime = now;
+  playSound('grenade');
+  shakeTime = 18;
+
+  let killCount = 0;
+  enemies.forEach(enemy => {
+    if (enemy.state !== 'dead') {
+      enemy.state = 'dead';
+      enemy.timer = 0;
+      killCount++;
+      score += 100;
+      effects.push({
+        x: enemy.x,
+        y: enemy.baseY - enemy.offsetY + 25,
+        type: 'explosion',
+        life: 20
+      });
+    }
+  });
+
+  effects.push({
+    x: GAME_WIDTH / 2 - 40,
+    y: GAME_HEIGHT / 2,
+    type: 'bigBlast',
+    life: 22
+  });
+
+  if (killCount > 0 && spawnInterval > 35) {
+    spawnInterval = Math.max(35, spawnInterval - killCount * 1.2);
+  }
+}
+
+// 投擲閃光彈 (消耗 1 個)
+function throwFlashbang() {
+  const now = performance.now();
+  if (flashCount <= 0 || now - lastFlashTime < THROW_COOLDOWN || isGameOver || !isStarted) {
+    playSound('empty');
+    return;
+  }
+  flashCount--;
+  lastFlashTime = now;
+  playSound('flashbang');
+  whiteFlash = 26;
+
+  enemies.forEach(enemy => {
+    if (enemy.state !== 'dead' && enemy.state !== 'hiding') {
+      enemy.state = 'stunned';
+      enemy.stunTimer = 180;
+      enemy.offsetY = enemy.maxHeight;
+    }
+  });
+}
+
+// 開始 1.5 秒裝填
+function startReload() {
+  if (isReloading || ammo === maxAmmo || isGameOver || !isStarted) return;
+  isReloading = true;
+  reloadStartTime = performance.now();
+  lastTickStage = 0;
+  playSound('reloadStart');
+}
+
+// 更新裝填進度與音效
+function updateReload() {
+  if (!isReloading) return;
+  const elapsed = performance.now() - reloadStartTime;
+  const progress = Math.min(elapsed / RELOAD_DURATION, 1);
+
+  const currentStage = Math.floor(progress * 5);
+  if (currentStage > lastTickStage && currentStage < 5) {
+    lastTickStage = currentStage;
+    playSound('reloadTick');
+  }
+
+  if (elapsed >= RELOAD_DURATION) {
+    isReloading = false;
+    ammo = maxAmmo;
+    playSound('reloadDone');
+  }
+}
+
+// 重新開始遊戲
+function resetGame() {
+  score = 0;
+  hp = maxHp;
+  ammo = maxAmmo;
+  grenadeCount = 2;
+  flashCount = 2;
+  isReloading = false;
+  lastGrenadeTime = -THROW_COOLDOWN;
+  lastFlashTime = -THROW_COOLDOWN;
+  enemies = [];
+  apples = [];
+  crates = [];
+  effects = [];
+  spawnInterval = 85;
+  spawnTimer = 50;
+  appleTimer = 0;
+  crateTimer = 180; // 開局約 5 秒後就會出現第一個空投箱
+  isGameOver = false;
+  isStarted = true;
+  playSound('start');
+}
+
+// 座標換算
+function getGameCoords(clientX, clientY) {
+  const rect = canvas.getBoundingClientRect();
+  const scaleX = GAME_WIDTH / rect.width;
+  const scaleY = GAME_HEIGHT / rect.height;
+  return {
+    x: (clientX - rect.left) * scaleX,
+    y: (clientY - rect.top) * scaleY
+  };
+}
+
+// 統一處理射擊與右側按鈕點擊
+function handleAction(gx, gy, isRightClick = false) {
+  if (!isStarted) {
+    if (!isRightClick &&
+        gx >= startBtn.x && gx <= startBtn.x + startBtn.w &&
+        gy >= startBtn.y && gy <= startBtn.y + startBtn.h) {
+      resetGame();
+    }
+    return;
+  }
+
+  if (isGameOver) {
+    if (!isRightClick) resetGame();
+    return;
+  }
+
+  if (isRightClick) {
+    startReload();
+    return;
+  }
+
+  // 右側按鈕判定
+  if (Math.hypot(gx - grenadeBtn.x, gy - grenadeBtn.y) <= grenadeBtn.r + 5) {
+    throwGrenade();
+    return;
+  }
+
+  if (Math.hypot(gx - flashBtn.x, gy - flashBtn.y) <= flashBtn.r + 5) {
+    throwFlashbang();
+    return;
+  }
+
+  if (Math.hypot(gx - reloadBtn.x, gy - reloadBtn.y) <= reloadBtn.r + 6) {
+    startReload();
+    return;
+  }
+
+  if (isReloading) {
+    playSound('empty');
+    effects.push({ x: gx, y: gy - 10, type: 'reloadingMsg', life: 18 });
+    return;
+  }
+
+  if (ammo <= 0) {
+    playSound('empty');
+    effects.push({ x: gx, y: gy - 10, type: 'noAmmo', life: 20 });
+    return;
+  }
+
+  ammo--;
+  let hitTarget = false;
+
+  // 1. 檢查是否擊中空投武器箱
+  for (let i = crates.length - 1; i >= 0; i--) {
+    if (crates[i].checkHit(gx, gy)) {
+      hitTarget = true;
+      score += 80;
+      playSound('supply');
+
+      // 隨機決定補充「手榴彈」或「閃光彈」，數量 1 ~ 3 個
+      const amount = Math.floor(Math.random() * 3) + 1;
+      const isGrenade = Math.random() < 0.5;
+      let labelText = '';
+      let labelColor = '';
+
+      if (isGrenade) {
+        grenadeCount = Math.min(MAX_TACTICAL, grenadeCount + amount);
+        labelText = `手榴彈 +${amount}`;
+        labelColor = '#e74c3c';
+      } else {
+        flashCount = Math.min(MAX_TACTICAL, flashCount + amount);
+        labelText = `閃光彈 +${amount}`;
+        labelColor = '#2980b9';
+      }
+
+      effects.push({
+        x: gx,
+        y: gy,
+        type: 'supplyText',
+        text: labelText,
+        color: labelColor,
+        life: 38
+      });
+      break;
+    }
+  }
+
+  // 2. 檢查是否擊中補血蘋果
+  if (!hitTarget) {
+    for (let i = apples.length - 1; i >= 0; i--) {
+      if (apples[i].checkHit(gx, gy)) {
+        hitTarget = true;
+        if (hp < maxHp) hp++;
+        score += 50;
+        playSound('heal');
+        effects.push({ x: gx, y: gy, type: 'healText', life: 25 });
+        break;
+      }
+    }
+  }
+
+  // 3. 檢查是否擊中火柴人
+  if (!hitTarget) {
+    for (let i = enemies.length - 1; i >= 0; i--) {
+      if (enemies[i].checkHit(gx, gy)) {
+        hitTarget = true;
+        score += 100;
+        playSound('hit');
+        if (spawnInterval > 35) spawnInterval -= 1.2;
+        break;
+      }
+    }
+  }
+
+  if (!hitTarget) {
+    playSound('shoot');
+  }
+
+  effects.push({
+    x: gx,
+    y: gy,
+    type: hitTarget ? 'hit' : 'miss',
+    life: 10
+  });
+}
+
+// 電腦滑鼠事件
+canvas.addEventListener('mousedown', (e) => {
+  const pos = getGameCoords(e.clientX, e.clientY);
+  if (e.button === 2) {
+    handleAction(pos.x, pos.y, true);
+  } else if (e.button === 0) {
+    handleAction(pos.x, pos.y, false);
+  }
+});
+
+// 手機觸控事件
+canvas.addEventListener('touchstart', (e) => {
+  e.preventDefault();
+  for (let i = 0; i < e.changedTouches.length; i++) {
+    const touch = e.changedTouches[i];
+    const pos = getGameCoords(touch.clientX, touch.clientY);
+    handleAction(pos.x, pos.y, false);
+  }
+}, { passive: false });
+
+// 繪製右側三個圓形功能按鈕 (含數量徽章)
+function drawSideButtons() {
+  const now = performance.now();
+
+  // --- 1. 手榴彈按鈕 ---
+  ctx.save();
+  const hasGrenade = grenadeCount > 0;
+  const gCooling = (now - lastGrenadeTime) < THROW_COOLDOWN;
+  ctx.beginPath();
+  ctx.arc(grenadeBtn.x, grenadeBtn.y, grenadeBtn.r, 0, Math.PI * 2);
+  ctx.fillStyle = hasGrenade ? (gCooling ? 'rgba(192, 57, 43, 0.55)' : 'rgba(192, 57, 43, 0.92)') : 'rgba(60, 60, 60, 0.6)';
+  ctx.fill();
+  ctx.lineWidth = 3.5;
+  ctx.strokeStyle = hasGrenade ? '#f1c40f' : '#333';
+  ctx.stroke();
+
+  // 手榴彈圖示
+  ctx.fillStyle = hasGrenade ? '#2ecc71' : '#888';
+  ctx.beginPath();
+  ctx.ellipse(grenadeBtn.x, grenadeBtn.y - 12, 7, 9, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#ddd';
+  ctx.fillRect(grenadeBtn.x - 3, grenadeBtn.y - 24, 6, 4);
+
+  ctx.fillStyle = '#fff';
+  ctx.textAlign = 'center';
+  ctx.font = 'bold 13px sans-serif';
+  ctx.fillText('手榴彈', grenadeBtn.x, grenadeBtn.y + 11);
+  ctx.font = '11px sans-serif';
+  ctx.fillStyle = hasGrenade ? '#f1c40f' : '#aaa';
+  ctx.fillText(hasGrenade ? '全畫面轟炸' : '無庫存', grenadeBtn.x, grenadeBtn.y + 25);
+
+  // 右上角數量圓形徽章
+  ctx.beginPath();
+  ctx.arc(grenadeBtn.x + 26, grenadeBtn.y - 26, 13, 0, Math.PI * 2);
+  ctx.fillStyle = hasGrenade ? '#f1c40f' : '#555';
+  ctx.fill();
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = '#111';
+  ctx.stroke();
+  ctx.fillStyle = hasGrenade ? '#111' : '#ccc';
+  ctx.font = 'bold 14px sans-serif';
+  ctx.fillText(grenadeCount, grenadeBtn.x + 26, grenadeBtn.y - 21);
+  ctx.restore();
+
+  // --- 2. 閃光彈按鈕 ---
+  ctx.save();
+  const hasFlash = flashCount > 0;
+  const fCooling = (now - lastFlashTime) < THROW_COOLDOWN;
+  ctx.beginPath();
+  ctx.arc(flashBtn.x, flashBtn.y, flashBtn.r, 0, Math.PI * 2);
+  ctx.fillStyle = hasFlash ? (fCooling ? 'rgba(41, 128, 185, 0.55)' : 'rgba(41, 128, 185, 0.92)') : 'rgba(60, 60, 60, 0.6)';
+  ctx.fill();
+  ctx.lineWidth = 3.5;
+  ctx.strokeStyle = hasFlash ? '#85c1e9' : '#333';
+  ctx.stroke();
+
+  // 閃光圖示
+  ctx.strokeStyle = hasFlash ? '#fff' : '#888';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.arc(flashBtn.x, flashBtn.y - 13, 6, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(flashBtn.x, flashBtn.y - 23);
+  ctx.lineTo(flashBtn.x, flashBtn.y - 3);
+  ctx.moveTo(flashBtn.x - 10, flashBtn.y - 13);
+  ctx.lineTo(flashBtn.x + 10, flashBtn.y - 13);
+  ctx.stroke();
+
+  ctx.fillStyle = '#fff';
+  ctx.textAlign = 'center';
+  ctx.font = 'bold 13px sans-serif';
+  ctx.fillText('閃光彈', flashBtn.x, flashBtn.y + 11);
+  ctx.font = '11px sans-serif';
+  ctx.fillStyle = hasFlash ? '#a9dfbf' : '#aaa';
+  ctx.fillText(hasFlash ? '致盲3秒' : '無庫存', flashBtn.x, flashBtn.y + 25);
+
+  // 右上角數量圓形徽章
+  ctx.beginPath();
+  ctx.arc(flashBtn.x + 26, flashBtn.y - 26, 13, 0, Math.PI * 2);
+  ctx.fillStyle = hasFlash ? '#f1c40f' : '#555';
+  ctx.fill();
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = '#111';
+  ctx.stroke();
+  ctx.fillStyle = hasFlash ? '#111' : '#ccc';
+  ctx.font = 'bold 14px sans-serif';
+  ctx.fillText(flashCount, flashBtn.x + 26, flashBtn.y - 21);
+  ctx.restore();
+
+  // --- 3. RELOAD 按鈕 ---
+  ctx.save();
+  const { x, y, r } = reloadBtn;
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  if (isReloading) {
+    ctx.fillStyle = 'rgba(243, 156, 18, 0.85)';
+  } else if (ammo === 0 && isStarted) {
+    const pulse = (Math.sin(now / 120) + 1) / 2;
+    ctx.fillStyle = `rgba(231, 76, 60, ${0.75 + pulse * 0.25})`;
+  } else if (ammo < maxAmmo) {
+    ctx.fillStyle = 'rgba(52, 73, 94, 0.85)';
+  } else {
+    ctx.fillStyle = 'rgba(52, 73, 94, 0.45)';
+  }
+  ctx.fill();
+
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = ammo === 0 && !isReloading && isStarted ? '#fff' : '#222';
+  ctx.stroke();
+
+  if (isReloading) {
+    const elapsed = now - reloadStartTime;
+    const progress = Math.min(elapsed / RELOAD_DURATION, 1);
+    ctx.beginPath();
+    ctx.arc(x, y, r + 5, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * progress);
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = '#2ecc71';
+    ctx.stroke();
+  }
+
+  ctx.fillStyle = '#fff';
+  ctx.textAlign = 'center';
+  ctx.font = 'bold 14px sans-serif';
+  ctx.fillText('RELOAD', x, y + 5);
+
+  ctx.font = '11px sans-serif';
+  ctx.fillStyle = '#eee';
+  ctx.fillText(isReloading ? '裝填中' : '補彈', x, y + 21);
+
+  ctx.strokeStyle = '#fff';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.arc(x, y - 15, 7, 0.2 * Math.PI, 1.7 * Math.PI);
+  ctx.stroke();
+  ctx.restore();
+}
+
+// 繪製介面 UI
+function drawUI() {
+  ctx.fillStyle = '#222';
+  ctx.font = 'bold 20px sans-serif';
+  ctx.fillText(`分數: ${score}`, 20, 35);
+
+  ctx.fillText('生命:', 20, 68);
+  for (let i = 0; i < maxHp; i++) {
+    ctx.fillStyle = i < hp ? '#e62e2e' : '#bbb';
+    ctx.beginPath();
+    ctx.arc(85 + i * 26, 61, 9, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#333';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  }
+
+  const startX = GAME_WIDTH - 210;
+  const startY = GAME_HEIGHT - 55;
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.65)';
+  ctx.fillRect(startX - 15, startY - 12, 210, 55);
+
+  for (let i = 0; i < maxAmmo; i++) {
+    const bx = startX + i * 32;
+    if (i < ammo && !isReloading) {
+      ctx.fillStyle = '#f1c40f';
+      ctx.fillRect(bx, startY + 8, 16, 24);
+      ctx.fillStyle = '#d35400';
+      ctx.beginPath();
+      ctx.arc(bx + 8, startY + 8, 8, Math.PI, 0);
+      ctx.fill();
+    } else {
+      ctx.strokeStyle = '#777';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(bx, startY + 4, 16, 28);
+    }
+  }
+
+  drawSideButtons();
+
+  if (isReloading && !isGameOver && isStarted) {
+    const elapsed = performance.now() - reloadStartTime;
+    const progress = Math.min(elapsed / RELOAD_DURATION, 1);
+    const remainSec = Math.max(0, ((RELOAD_DURATION - elapsed) / 1000)).toFixed(1);
+
+    const barW = 220;
+    const barH = 22;
+    const barX = (GAME_WIDTH - barW) / 2 - 20;
+    const barY = 25;
+
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.75)';
+    ctx.fillRect(barX - 4, barY - 4, barW + 8, barH + 8);
+
+    ctx.fillStyle = '#f39c12';
+    ctx.fillRect(barX, barY, barW * progress, barH);
+
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 14px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(`裝填中... ${remainSec}s`, barX + barW / 2, barY + 16);
+    ctx.textAlign = 'left';
+
+    ctx.fillStyle = '#f1c40f';
+    ctx.fillRect(startX - 15, startY - 18, 210 * progress, 6);
+  } else if (ammo === 0 && !isGameOver && isStarted) {
+    ctx.fillStyle = '#ff3333';
+    ctx.font = 'bold 20px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('沒子彈了！點擊右側【RELOAD】或按右鍵', GAME_WIDTH / 2 - 20, 42);
+    ctx.textAlign = 'left';
+  }
+}
+
+// 繪製開始畫面
+function drawStartScreen() {
+  ctx.save();
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
+  ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+
+  ctx.fillStyle = '#fff';
+  ctx.textAlign = 'center';
+  ctx.font = 'bold 44px sans-serif';
+  ctx.fillText('火柴人定點射擊', GAME_WIDTH / 2, GAME_HEIGHT / 2 - 75);
+
+  const { x, y, w, h } = startBtn;
+  const radius = 14;
+
+  ctx.fillStyle = '#27ae60';
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, radius);
+  ctx.fill();
+
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = '#fff';
+  ctx.stroke();
+
+  ctx.fillStyle = '#fff';
+  ctx.font = 'bold 30px sans-serif';
+  ctx.fillText('START', GAME_WIDTH / 2, y + 43);
+
+  ctx.font = '15px sans-serif';
+  ctx.fillStyle = '#ddd';
+  ctx.fillText('射擊蘋果補血  |  射擊空投武器箱隨機獲得手榴彈 / 閃光彈 (1~3個)', GAME_WIDTH / 2, y + h + 45);
+
+  ctx.restore();
+}
+
+// 主遊戲迴圈
+function gameLoop() {
+  ctx.clearRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+
+  ctx.save();
+  if (shakeTime > 0) {
+    const dx = (Math.random() - 0.5) * 14;
+    const dy = (Math.random() - 0.5) * 14;
+    ctx.translate(dx, dy);
+    shakeTime--;
+  }
+
+  // 背景地板
+  ctx.fillStyle = '#d5cfc0';
+  ctx.fillRect(0, 380, GAME_WIDTH, 120);
+
+  if (isStarted && !isGameOver) {
+    updateReload();
+
+    // 敵人生成
+    spawnTimer++;
+    if (spawnTimer >= spawnInterval) {
+      spawnTimer = 0;
+      const availableCovers = covers.filter(c => !enemies.some(e => e.cover === c));
+      if (availableCovers.length > 0) {
+        const randomCover = availableCovers[Math.floor(Math.random() * availableCovers.length)];
+        enemies.push(new Stickman(randomCover));
+      }
+    }
+
+    // 蘋果生成
+    appleTimer++;
+    if (appleTimer >= 480) {
+      appleTimer = 0;
+      if (Math.random() < 0.75) {
+        apples.push(new Apple());
+      }
+    }
+
+    // 空投武器箱生成 (約每 9~12 秒飄落一個)
+    crateTimer++;
+    if (crateTimer >= 600) {
+      crateTimer = 0;
+      if (Math.random() < 0.85) {
+        crates.push(new SupplyCrate());
+      }
+    }
+  }
+
+  enemies = enemies.filter(enemy => {
+    const alive = enemy.update();
+    if (alive) enemy.draw();
+    return alive;
+  });
+
+  // 繪製掩體
+  ctx.fillStyle = '#5c554b';
+  ctx.strokeStyle = '#333';
+  ctx.lineWidth = 3;
+  covers.forEach(c => {
+    ctx.fillRect(c.x, c.y, c.w, c.h);
+    ctx.strokeRect(c.x, c.y, c.w, c.h);
+  });
+
+  // 更新與繪製空投箱
+  crates = crates.filter(crate => {
+    const active = crate.update();
+    if (active) crate.draw();
+    return active;
+  });
+
+  // 更新與繪製蘋果
+  apples = apples.filter(apple => {
+    const active = apple.update();
+    if (active) apple.draw();
+    return active;
+  });
+
+  // 繪製特效
+  effects = effects.filter(eff => {
+    if (eff.type === 'hit' || eff.type === 'miss') {
+      ctx.beginPath();
+      ctx.arc(eff.x, eff.y, eff.type === 'hit' ? 14 : 6, 0, Math.PI * 2);
+      ctx.fillStyle = eff.type === 'hit' ? `rgba(220, 40, 40, ${eff.life / 10})` : `rgba(255, 200, 0, ${eff.life / 10})`;
+      ctx.fill();
+    } else if (eff.type === 'enemyFire') {
+      ctx.beginPath();
+      ctx.arc(eff.x, eff.y, 18, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(255, 80, 0, ${eff.life / 12})`;
+      ctx.fill();
+    } else if (eff.type === 'explosion') {
+      ctx.beginPath();
+      ctx.arc(eff.x, eff.y, (22 - eff.life) * 2.5, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(255, 110, 0, ${eff.life / 20})`;
+      ctx.fill();
+    } else if (eff.type === 'bigBlast') {
+      ctx.beginPath();
+      ctx.arc(eff.x, eff.y, (24 - eff.life) * 16, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(255, 160, 0, ${eff.life / 22})`;
+      ctx.lineWidth = 8;
+      ctx.stroke();
+    } else if (eff.type === 'noAmmo') {
+      ctx.fillStyle = `rgba(200, 0, 0, ${eff.life / 20})`;
+      ctx.font = 'bold 16px sans-serif';
+      ctx.fillText('空彈！按 RELOAD', eff.x - 50, eff.y);
+    } else if (eff.type === 'reloadingMsg') {
+      ctx.fillStyle = `rgba(211, 84, 0, ${eff.life / 18})`;
+      ctx.font = 'bold 16px sans-serif';
+      ctx.fillText('裝填中...', eff.x - 30, eff.y);
+    } else if (eff.type === 'healText') {
+      ctx.fillStyle = `rgba(39, 174, 96, ${eff.life / 25})`;
+      ctx.font = 'bold 20px sans-serif';
+      ctx.fillText('+1 HP!', eff.x - 25, eff.y - (25 - eff.life));
+    } else if (eff.type === 'supplyText') {
+      ctx.save();
+      ctx.textAlign = 'center';
+      ctx.font = 'bold 22px sans-serif';
+      ctx.fillStyle = eff.color;
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = 3;
+      const floatY = eff.y - (38 - eff.life) * 0.9;
+      ctx.strokeText(eff.text, eff.x, floatY);
+      ctx.fillText(eff.text, eff.x, floatY);
+      ctx.restore();
+    }
+    eff.life--;
+    return eff.life > 0;
+  });
+
+  ctx.restore();
+
+  if (damageFlash > 0) {
+    ctx.fillStyle = `rgba(255, 0, 0, ${damageFlash / 35})`;
+    ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+    damageFlash--;
+  }
+
+  if (whiteFlash > 0) {
+    ctx.fillStyle = `rgba(255, 255, 255, ${whiteFlash / 28})`;
+    ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+    whiteFlash--;
+  }
+
+  drawUI();
+
+  if (!isStarted) {
+    drawStartScreen();
+  } else if (isGameOver) {
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.75)';
+    ctx.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
+    ctx.fillStyle = '#fff';
+    ctx.textAlign = 'center';
+    ctx.font = 'bold 48px sans-serif';
+    ctx.fillText('GAME OVER', GAME_WIDTH / 2, GAME_HEIGHT / 2 - 30);
+    ctx.font = 'bold 26px sans-serif';
+    ctx.fillStyle = '#f1c40f';
+    ctx.fillText(`最終分數: ${score}`, GAME_WIDTH / 2, GAME_HEIGHT / 2 + 20);
+    ctx.font = '20px sans-serif';
+    ctx.fillStyle = '#ccc';
+    ctx.fillText('點擊畫面重新開始', GAME_WIDTH / 2, GAME_HEIGHT / 2 + 70);
+    ctx.textAlign = 'left';
+  }
+
+  requestAnimationFrame(gameLoop);
+}
+
+gameLoop();
+</script>
+</body>
+</html>
