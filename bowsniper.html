@@ -1,0 +1,1263 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>3D 拋物線狙擊弓箭手（無輔助線純淨版）</title>
+  <style>
+    * { box-sizing: border-box; user-select: none; }
+    body, html {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      overflow: hidden; background: #1a202c;
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    }
+    #game-container { position: relative; width: 100%; height: 100%; }
+    canvas { display: block; width: 100%; height: 100%; }
+
+    /* 準心與蓄力條 */
+    #crosshair {
+      position: absolute; top: 50%; left: 50%;
+      width: 26px; height: 26px;
+      transform: translate(-50%, -50%);
+      pointer-events: none; display: none;
+    }
+    #crosshair::before, #crosshair::after {
+      content: ''; position: absolute; background: rgba(255, 255, 255, 0.95);
+      box-shadow: 0 0 3px #000;
+    }
+    #crosshair::before { top: 12px; left: 0; width: 26px; height: 2px; }
+    #crosshair::after { top: 0; left: 12px; width: 2px; height: 26px; }
+
+    #charge-ring {
+      position: absolute; top: 50%; left: 50%;
+      width: 52px; height: 52px;
+      border-radius: 50%; border: 3px solid rgba(255, 210, 0, 0.9);
+      transform: translate(-50%, -50%) scale(1.5);
+      opacity: 0; pointer-events: none;
+    }
+
+    /* 跟箭鏡頭提示標記 */
+    #arrow-cam-badge {
+      position: absolute; top: 80px; left: 50%;
+      transform: translateX(-50%);
+      background: rgba(229, 62, 62, 0.85);
+      color: #fff; font-weight: bold; font-size: 16px;
+      padding: 6px 18px; border-radius: 20px;
+      letter-spacing: 1px; display: none; pointer-events: none;
+      box-shadow: 0 2px 10px rgba(0,0,0,0.5);
+    }
+
+    /* HUD 資訊列 */
+    #hud {
+      position: absolute; top: 20px; left: 20px; right: 20px;
+      display: flex; justify-content: space-between;
+      color: #fff; font-size: 20px; font-weight: bold;
+      text-shadow: 1px 1px 4px rgba(0,0,0,0.8);
+      pointer-events: none;
+    }
+    .hud-box {
+      background: rgba(0, 0, 0, 0.5);
+      padding: 10px 18px; border-radius: 8px;
+      border: 1px solid rgba(255,255,255,0.2);
+    }
+    #controls-hint {
+      position: absolute; bottom: 20px; left: 50%;
+      transform: translateX(-50%);
+      color: rgba(255,255,255,0.85); font-size: 14px;
+      background: rgba(0,0,0,0.55); padding: 6px 14px; border-radius: 20px;
+      pointer-events: none;
+    }
+
+    /* 覆蓋層 */
+    .overlay {
+      position: absolute; inset: 0;
+      background: rgba(15, 23, 42, 0.85);
+      display: flex; flex-direction: column;
+      justify-content: center; align-items: center;
+      color: #fff; z-index: 10; text-align: center;
+    }
+    .overlay h1 { font-size: 44px; margin-bottom: 10px; letter-spacing: 2px; color: #f6ad55; }
+    .overlay p { font-size: 18px; max-width: 540px; line-height: 1.6; color: #cbd5e0; margin-bottom: 30px; }
+    button {
+      padding: 15px 40px; font-size: 22px; font-weight: bold;
+      color: #1a202c; background: #f6ad55; border: none;
+      border-radius: 8px; cursor: pointer;
+      box-shadow: 0 4px 15px rgba(246, 173, 85, 0.4);
+      transition: transform 0.15s, background 0.15s;
+    }
+    button:hover { background: #fbd38d; transform: scale(1.05); }
+    button:active { transform: scale(0.98); }
+  </style>
+</head>
+<body>
+
+<div id="game-container">
+  <canvas id="gameCanvas"></canvas>
+
+  <div id="hud" style="display:none;">
+    <div class="hud-box">關卡：<span id="level-text">1</span></div>
+    <div class="hud-box">剩餘敵人：<span id="enemy-text">0</span></div>
+    <div class="hud-box">總擊殺：<span id="score-text">0</span></div>
+  </div>
+
+  <div id="arrow-cam-badge">🎯 箭矢追蹤視角</div>
+  <div id="crosshair"></div>
+  <div id="charge-ring"></div>
+  <div id="controls-hint" style="display:none;">移動滑鼠瞄準 | 按住左鍵拉弓蓄力，放開射擊 | 按 ESC 顯示滑鼠</div>
+
+  <!-- 開始畫面 -->
+  <div id="start-screen" class="overlay">
+    <h1>3D 拋物線狙擊弓箭手</h1>
+    <p>站在隨機高塔狙擊巡邏中的 3D 粗線條敵人。<br>射出弓箭時鏡頭將跟隨箭矢飛行，擊中目標後特寫停留 3 秒！</p>
+    <button id="start-btn">開始遊戲</button>
+  </div>
+
+  <!-- 過關畫面 -->
+  <div id="next-screen" class="overlay" style="display:none;">
+    <h1 id="next-title">區域肅清！</h1>
+    <p id="next-desc">所有目標已擊倒，準備進入下一個隨機地形。</p>
+    <button id="next-btn">進入下一關</button>
+  </div>
+</div>
+
+<script>
+// ================= 1. 音效系統 (Web Audio API) =================
+const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+function playSound(type) {
+  if (audioCtx.state === 'suspended') audioCtx.resume();
+  const now = audioCtx.currentTime;
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.connect(gain);
+  gain.connect(audioCtx.destination);
+
+  if (type === 'shoot') {
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(340, now);
+    osc.frequency.exponentialRampToValueAtTime(85, now + 0.15);
+    gain.gain.setValueAtTime(0.3, now);
+    gain.gain.exponentialRampToValueAtTime(0.01, now + 0.15);
+    osc.start(now); osc.stop(now + 0.15);
+  } else if (type === 'hit') {
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(140, now);
+    osc.frequency.exponentialRampToValueAtTime(40, now + 0.18);
+    gain.gain.setValueAtTime(0.4, now);
+    gain.gain.exponentialRampToValueAtTime(0.01, now + 0.18);
+    osc.start(now); osc.stop(now + 0.18);
+  } else if (type === 'headshot') {
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(920, now);
+    osc.frequency.exponentialRampToValueAtTime(440, now + 0.25);
+    gain.gain.setValueAtTime(0.35, now);
+    gain.gain.exponentialRampToValueAtTime(0.01, now + 0.25);
+    osc.start(now); osc.stop(now + 0.25);
+  }
+}
+
+// ================= 2. 原生 3D 向量與矩陣數學庫 =================
+class Vec3 {
+  constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; }
+  clone() { return new Vec3(this.x, this.y, this.z); }
+  add(v) { return new Vec3(this.x + v.x, this.y + v.y, this.z + v.z); }
+  sub(v) { return new Vec3(this.x - v.x, this.y - v.y, this.z - v.z); }
+  scale(s) { return new Vec3(this.x * s, this.y * s, this.z * s); }
+  dot(v) { return this.x * v.x + this.y * v.y + this.z * v.z; }
+  cross(v) {
+    return new Vec3(
+      this.y * v.z - this.z * v.y,
+      this.z * v.x - this.x * v.z,
+      this.x * v.y - this.y * v.x
+    );
+  }
+  length() { return Math.hypot(this.x, this.y, this.z); }
+  normalize() {
+    const len = this.length() || 1;
+    return new Vec3(this.x / len, this.y / len, this.z / len);
+  }
+  lerp(v, t) {
+    return new Vec3(
+      this.x + (v.x - this.x) * t,
+      this.y + (v.y - this.y) * t,
+      this.z + (v.z - this.z) * t
+    );
+  }
+  rotateX(a) {
+    const c = Math.cos(a), s = Math.sin(a);
+    return new Vec3(this.x, this.y * c - this.z * s, this.y * s + this.z * c);
+  }
+  rotateY(a) {
+    const c = Math.cos(a), s = Math.sin(a);
+    return new Vec3(this.x * c + this.z * s, this.y, -this.x * s + this.z * c);
+  }
+  rotateZ(a) {
+    const c = Math.cos(a), s = Math.sin(a);
+    return new Vec3(this.x * c - this.y * s, this.x * s + this.y * c, this.z);
+  }
+  rotateAxis(axis, angle) {
+    const c = Math.cos(angle), s = Math.sin(angle);
+    const k = axis;
+    const term1 = this.scale(c);
+    const term2 = k.cross(this).scale(s);
+    const term3 = k.scale(k.dot(this) * (1 - c));
+    return term1.add(term2).add(term3);
+  }
+}
+
+// ================= 3. 畫布與相機設定 =================
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+let width = canvas.width = window.innerWidth;
+let height = canvas.height = window.innerHeight;
+
+window.addEventListener('resize', () => {
+  width = canvas.width = window.innerWidth;
+  height = canvas.height = window.innerHeight;
+});
+
+const player = {
+  pos: new Vec3(0, 12, 36),
+  yaw: 0,
+  pitch: -0.15
+};
+
+const camera = {
+  pos: new Vec3(0, 12, 36),
+  yaw: 0,
+  pitch: -0.15,
+  fov: 65
+};
+
+const arrowCam = {
+  active: false,
+  arrow: null,
+  hitLocked: false,
+  holdTimer: 0,
+  targetPos: new Vec3(),
+  targetYaw: 0,
+  targetPitch: 0
+};
+
+function getBasisFromAngles(yaw, pitch) {
+  const cp = Math.cos(pitch), sp = Math.sin(pitch);
+  const sy = Math.sin(yaw), cy = Math.cos(yaw);
+  const forward = new Vec3(sy * cp, sp, -cy * cp).normalize();
+  const worldUp = new Vec3(0, 1, 0);
+  const right = forward.cross(worldUp).normalize();
+  const up = right.cross(forward).normalize();
+  return { forward, right, up };
+}
+
+function worldToCamera(p) {
+  const d = p.sub(camera.pos);
+  const { forward, right, up } = getBasisFromAngles(camera.yaw, camera.pitch);
+  return new Vec3(
+    d.dot(right),
+    d.dot(up),
+    d.dot(forward)
+  );
+}
+
+function project(camPt) {
+  const f = (height * 0.5) / Math.tan((camera.fov * Math.PI) / 360);
+  const scale = f / camPt.z;
+  return {
+    x: width * 0.5 + camPt.x * scale,
+    y: height * 0.5 - camPt.y * scale,
+    scale: scale,
+    z: camPt.z
+  };
+}
+
+function projectSegment(p1, p2) {
+  let c1 = worldToCamera(p1);
+  let c2 = worldToCamera(p2);
+  const near = 0.2;
+  if (c1.z <= near && c2.z <= near) return null;
+  if (c1.z < near) {
+    const t = (near - c1.z) / (c2.z - c1.z);
+    c1 = new Vec3(c1.x + (c2.x - c1.x) * t, c1.y + (c2.y - c1.y) * t, near);
+  } else if (c2.z < near) {
+    const t = (near - c2.z) / (c1.z - c2.z);
+    c2 = new Vec3(c2.x + (c1.x - c2.x) * t, c2.y + (c1.y - c2.y) * t, near);
+  }
+  return { s1: project(c1), s2: project(c2), avgZ: (c1.z + c2.z) * 0.5 };
+}
+
+// ================= 4. 3D 場景物件 =================
+const sunDir = new Vec3(0.45, 0.8, 0.35).normalize();
+
+function adjustColor(hex, factor) {
+  const num = parseInt(hex.slice(1), 16);
+  const r = Math.min(255, Math.floor(((num >> 16) & 255) * factor));
+  const g = Math.min(255, Math.floor(((num >> 8) & 255) * factor));
+  const b = Math.min(255, Math.floor((num & 255) * factor));
+  return `rgb(${r},${g},${b})`;
+}
+
+class Box3D {
+  constructor(cx, cy, cz, w, h, d, color) {
+    this.min = new Vec3(cx - w / 2, cy - h / 2, cz - d / 2);
+    this.max = new Vec3(cx + w / 2, cy + h / 2, cz + d / 2);
+    this.center = new Vec3(cx, cy, cz);
+    this.color = color;
+
+    const x0 = this.min.x, x1 = this.max.x;
+    const y0 = this.min.y, y1 = this.max.y;
+    const z0 = this.min.z, z1 = this.max.z;
+
+    this.verts = [
+      new Vec3(x0, y0, z0), new Vec3(x1, y0, z0),
+      new Vec3(x1, y1, z0), new Vec3(x0, y1, z0),
+      new Vec3(x0, y0, z1), new Vec3(x1, y0, z1),
+      new Vec3(x1, y1, z1), new Vec3(x0, y1, z1)
+    ];
+
+    this.faces = [
+      { idx: [3, 2, 6, 7], n: new Vec3(0, 1, 0) },
+      { idx: [0, 1, 5, 4], n: new Vec3(0, -1, 0) },
+      { idx: [4, 5, 6, 7], n: new Vec3(0, 0, 1) },
+      { idx: [1, 0, 3, 2], n: new Vec3(0, 0, -1) },
+      { idx: [1, 2, 6, 5], n: new Vec3(1, 0, 0) },
+      { idx: [0, 4, 7, 3], n: new Vec3(-1, 0, 0) }
+    ];
+  }
+
+  containsPoint(p) {
+    return (
+      p.x >= this.min.x && p.x <= this.max.x &&
+      p.y >= this.min.y && p.y <= this.max.y &&
+      p.z >= this.min.z && p.z <= this.max.z
+    );
+  }
+
+  // 水平包圍盒碰撞檢測（用於防止敵人移動穿入障礙物或高台牆體）
+  intersectsCylinderXZ(cx, cz, radius, footY, headY) {
+    if (headY <= this.min.y + 0.05 || footY >= this.max.y - 0.05) return false;
+    const closestX = Math.max(this.min.x, Math.min(cx, this.max.x));
+    const closestZ = Math.max(this.min.z, Math.min(cz, this.max.z));
+    const dx = cx - closestX;
+    const dz = cz - closestZ;
+    return (dx * dx + dz * dz) < (radius * radius);
+  }
+
+  getRenderables(list) {
+    for (const f of this.faces) {
+      const faceCenter = this.verts[f.idx[0]].add(this.verts[f.idx[2]]).scale(0.5);
+      const toCam = camera.pos.sub(faceCenter);
+      if (f.n.dot(toCam) <= 0) continue;
+
+      const camPts = f.idx.map(i => worldToCamera(this.verts[i]));
+      if (camPts.some(p => p.z <= 0.2)) continue;
+
+      const projPts = camPts.map(project);
+      const avgZ = camPts.reduce((sum, p) => sum + p.z, 0) / 4;
+      const shade = 0.55 + 0.45 * Math.max(0, f.n.dot(sunDir));
+
+      list.push({
+        type: 'poly',
+        depth: avgZ,
+        pts: projPts,
+        fill: adjustColor(this.color, shade),
+        stroke: adjustColor(this.color, shade * 0.75)
+      });
+    }
+  }
+}
+
+// ================= 5. 3D 活動關節粗線條人（含移動防穿模與多關節物理倒地） =================
+class StickmanEnemy {
+  constructor(x, y, z, patrolW, patrolD, axis) {
+    this.pos = new Vec3(x, y, z);
+    this.baseY = y;
+    this.startPos = new Vec3(x, y, z);
+    this.axis = axis;
+    this.patrolRange = axis === 'x' ? patrolW : patrolD;
+    this.speed = 2.0 + Math.random() * 1.4;
+    this.dir = Math.random() > 0.5 ? 1 : -1;
+    this.walkCycle = Math.random() * Math.PI * 2;
+    this.yaw = 0;
+
+    this.hp = 100;
+    this.isDead = false;
+    this.fallAxis = new Vec3(1, 0, 0);
+    this.hitVel = new Vec3(0, 0, 0);
+
+    this.fallAngle = 0;
+    this.fallVel = 0;
+    this.bounceCount = 0;
+    this.hipDrop = 0;
+    this.hipVelY = 0;
+    this.torsoTwist = 0;
+    this.twistVel = 0;
+    this.neckVel = 0;
+    this.hitZoneId = 'chest';
+
+    this.angles = {
+      lHip: 0, rHip: 0,
+      lKnee: 0, rKnee: 0,
+      lShoulder: 0, rShoulder: 0,
+      lElbow: -0.35, rElbow: -0.35,
+      lArmOut: 0.12, rArmOut: 0.12,
+      neck: 0
+    };
+
+    this.stuckArrows = [];
+    this.joints = {};
+    this.updateSkeleton();
+  }
+
+  // 檢測敵人在目標水平座標是否會穿入任何場景障礙物
+  wouldCollideAt(nx, nz) {
+    const bodyRadius = 0.45;
+    const footY = this.baseY;
+    const headY = this.baseY + 2.1;
+    for (const box of boxes) {
+      if (box.intersectsCylinderXZ(nx, nz, bodyRadius, footY, headY)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  updateSkeleton() {
+    const a = this.angles;
+    const hipY = Math.max(0.16, 1.12 - this.hipDrop);
+
+    const toWorld = (localVec) => {
+      let v = localVec.rotateY(this.yaw + this.torsoTwist);
+      if (this.isDead) {
+        const pivot = new Vec3(0, hipY, 0);
+        v = v.sub(pivot).rotateAxis(this.fallAxis, this.fallAngle).add(pivot);
+      }
+      const worldPt = this.pos.add(v);
+      if (this.isDead && worldPt.y < this.baseY + 0.08) {
+        worldPt.y = this.baseY + 0.08;
+      }
+      return worldPt;
+    };
+
+    const hipsL = new Vec3(0, hipY, 0);
+    const chestL = new Vec3(0, hipY + 0.83, 0);
+
+    const neckVec = new Vec3(0, 0.22, 0).rotateX(a.neck);
+    const neckTopL = chestL.add(neckVec);
+    const headCenterL = neckTopL.add(new Vec3(0, 0.22, 0).rotateX(a.neck * 1.25));
+
+    const lShL = new Vec3(-0.24, hipY + 0.78, 0);
+    const lUpArm = new Vec3(0, -0.45, 0).rotateX(a.lShoulder).rotateZ(-a.lArmOut);
+    const lElbL = lShL.add(lUpArm);
+    const lLowArm = new Vec3(0, -0.45, 0).rotateX(a.lShoulder + a.lElbow).rotateZ(-a.lArmOut * 1.15);
+    const lHandL = lElbL.add(lLowArm);
+
+    const rShL = new Vec3(0.24, hipY + 0.78, 0);
+    const rUpArm = new Vec3(0, -0.45, 0).rotateX(a.rShoulder).rotateZ(a.rArmOut);
+    const rElbL = rShL.add(rUpArm);
+    const rLowArm = new Vec3(0, -0.45, 0).rotateX(a.rShoulder + a.rElbow).rotateZ(a.rArmOut * 1.15);
+    const rHandL = rElbL.add(rLowArm);
+
+    const lHipL = new Vec3(-0.16, hipY, 0);
+    const lThigh = new Vec3(0, -0.55, 0).rotateX(a.lHip).rotateZ(-0.06);
+    const lKneeL = lHipL.add(lThigh);
+    const lShin = new Vec3(0, -0.57, 0).rotateX(a.lHip + a.lKnee);
+    const lFootL = lKneeL.add(lShin);
+
+    const rHipL = new Vec3(0.16, hipY, 0);
+    const rThigh = new Vec3(0, -0.55, 0).rotateX(a.rHip).rotateZ(0.08);
+    const rKneeL = rHipL.add(rThigh);
+    const rShin = new Vec3(0, -0.57, 0).rotateX(a.rHip + a.rKnee);
+    const rFootL = rKneeL.add(rShin);
+
+    this.joints = {
+      hips: toWorld(hipsL),
+      chest: toWorld(chestL),
+      neckTop: toWorld(neckTopL),
+      head: toWorld(headCenterL),
+      lSh: toWorld(lShL), lElb: toWorld(lElbL), lHand: toWorld(lHandL),
+      rSh: toWorld(rShL), rElb: toWorld(rElbL), rHand: toWorld(rHandL),
+      lHip: toWorld(lHipL), lKnee: toWorld(lKneeL), lFoot: toWorld(lFootL),
+      rHip: toWorld(rHipL), rKnee: toWorld(rKneeL), rFoot: toWorld(rFootL)
+    };
+
+    this.hitZones = [
+      { id: 'head', pos: this.joints.head, r: 0.32, isHead: true },
+      { id: 'chest', pos: this.joints.chest, r: 0.34, isHead: false },
+      { id: 'hips', pos: this.joints.hips, r: 0.32, isHead: false },
+      { id: 'lElb', pos: this.joints.lElb, r: 0.25, isHead: false },
+      { id: 'rElb', pos: this.joints.rElb, r: 0.25, isHead: false },
+      { id: 'lKnee', pos: this.joints.lKnee, r: 0.25, isHead: false },
+      { id: 'rKnee', pos: this.joints.rKnee, r: 0.25, isHead: false }
+    ];
+  }
+
+  update(dt) {
+    if (!this.isDead) {
+      this.walkCycle += dt * this.speed * 3.2;
+      if (this.axis === 'x') {
+        const nextX = this.pos.x + this.dir * this.speed * dt;
+        // 超出巡邏範圍 OR 前方遇到障礙物/牆體 -> 立即轉向折返，杜絕穿模
+        if (Math.abs(nextX - this.startPos.x) > this.patrolRange || this.wouldCollideAt(nextX, this.pos.z)) {
+          this.dir *= -1;
+        } else {
+          this.pos.x = nextX;
+        }
+        this.yaw = this.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
+      } else {
+        const nextZ = this.pos.z + this.dir * this.speed * dt;
+        if (Math.abs(nextZ - this.startPos.z) > this.patrolRange || this.wouldCollideAt(this.pos.x, nextZ)) {
+          this.dir *= -1;
+        } else {
+          this.pos.z = nextZ;
+        }
+        this.yaw = this.dir > 0 ? 0 : Math.PI;
+      }
+
+      const swing = Math.sin(this.walkCycle) * 0.55;
+      this.angles.lHip = swing;
+      this.angles.rHip = -swing;
+      this.angles.lKnee = swing < 0 ? -swing * 1.1 : 0.05;
+      this.angles.rKnee = -swing < 0 ? swing * 1.1 : 0.05;
+
+      this.angles.lShoulder = -swing * 0.8;
+      this.angles.rShoulder = swing * 0.8;
+      this.angles.lElbow = -0.35 - Math.max(0, swing) * 0.45;
+      this.angles.rElbow = -0.35 - Math.max(0, -swing) * 0.45;
+      this.angles.lArmOut = 0.12;
+      this.angles.rArmOut = 0.12;
+      this.angles.neck = Math.sin(this.walkCycle * 2) * 0.08;
+      this.torsoTwist *= Math.pow(0.05, dt);
+    } else {
+      // 倒地慣性滑動同樣做防穿牆檢測
+      const nextPos = this.pos.add(this.hitVel.scale(dt));
+      if (!this.wouldCollideAt(nextPos.x, nextPos.z)) {
+        this.pos = nextPos;
+      } else {
+        this.hitVel = new Vec3(0, 0, 0);
+      }
+      this.hitVel = this.hitVel.scale(Math.pow(0.14, dt));
+
+      this.hipVelY += 4.2 * dt;
+      this.hipDrop = Math.min(0.92, this.hipDrop + this.hipVelY * dt);
+
+      const maxAngle = Math.PI * 0.48;
+      if (this.fallAngle < maxAngle || Math.abs(this.fallVel) > 0.06) {
+        const gravityTorque = Math.sin(this.fallAngle + 0.28) * 12.5;
+        this.fallVel += gravityTorque * dt;
+        this.fallAngle += this.fallVel * dt;
+
+        if (this.fallAngle >= maxAngle) {
+          this.fallAngle = maxAngle;
+          if (this.bounceCount < 2 && this.fallVel > 0.8) {
+            this.fallVel = -this.fallVel * 0.24;
+            this.bounceCount++;
+          } else {
+            this.fallVel = 0;
+          }
+        }
+      }
+
+      const targetNeck = this.fallAngle >= maxAngle * 0.92 ? -0.15 : -0.75 * Math.sin(this.fallAngle * 1.3);
+      this.neckVel += (targetNeck - this.angles.neck) * 32 * dt;
+      this.neckVel *= Math.pow(0.07, dt);
+      this.angles.neck += this.neckVel * dt;
+
+      this.torsoTwist += this.twistVel * dt;
+      this.twistVel *= Math.pow(0.06, dt);
+
+      const fallProgress = this.fallAngle / maxAngle;
+      const targetLKnee = fallProgress < 0.75 ? 1.25 * (fallProgress / 0.75) : 1.25 - (fallProgress - 0.75) * 1.4;
+      const targetRKnee = fallProgress < 0.75 ? 0.85 * (fallProgress / 0.75) : 0.85 - (fallProgress - 0.75) * 0.9;
+      this.angles.lKnee += (targetLKnee - this.angles.lKnee) * 12 * dt;
+      this.angles.rKnee += (targetRKnee - this.angles.rKnee) * 11 * dt;
+      this.angles.lHip += (-0.55 * fallProgress - this.angles.lHip) * 10 * dt;
+      this.angles.rHip += (-0.32 * fallProgress - this.angles.rHip) * 10 * dt;
+
+      this.angles.lShoulder += (-1.35 * fallProgress - this.angles.lShoulder) * 9 * dt;
+      this.angles.rShoulder += (-0.95 * fallProgress - this.angles.rShoulder) * 8 * dt;
+      this.angles.lArmOut += (0.75 * fallProgress + 0.12 - this.angles.lArmOut) * 8 * dt;
+      this.angles.rArmOut += (0.55 * fallProgress + 0.12 - this.angles.rArmOut) * 8 * dt;
+      this.angles.lElbow += (-1.05 * fallProgress - 0.25 - this.angles.lElbow) * 9 * dt;
+      this.angles.rElbow += (-0.85 * fallProgress - 0.25 - this.angles.rElbow) * 9 * dt;
+    }
+
+    this.updateSkeleton();
+  }
+
+  takeHit(zone, arrowVel, hitPos) {
+    spawnBlood(hitPos, arrowVel, zone.isHead ? 28 : 15);
+
+    if (zone.isHead) {
+      playSound('headshot');
+      this.hp = 0;
+    } else {
+      playSound('hit');
+      this.hp -= 55;
+    }
+
+    const flatDir = new Vec3(arrowVel.x, 0, arrowVel.z).normalize();
+    this.fallAxis = new Vec3(flatDir.z, 0, -flatDir.x).normalize();
+
+    const toHit = hitPos.sub(this.pos);
+    const sideDot = toHit.x * this.fallAxis.x + toHit.z * this.fallAxis.z;
+    this.twistVel = Math.max(-4.5, Math.min(4.5, sideDot * 12.0));
+
+    const arrowDir = arrowVel.normalize();
+    this.stuckArrows.push({
+      jointId: zone.id,
+      offset: hitPos.sub(zone.pos),
+      dir: arrowDir,
+      initYaw: this.yaw
+    });
+
+    if (this.hp <= 0 && !this.isDead) {
+      this.isDead = true;
+      this.hitZoneId = zone.id;
+      totalScore++;
+      updateHUD();
+
+      if (zone.id === 'head') {
+        this.hitVel = flatDir.scale(3.4);
+        this.fallVel = 2.6;
+        this.neckVel = -7.5;
+        this.hipVelY = 0.5;
+      } else if (zone.id === 'lKnee' || zone.id === 'rKnee') {
+        this.hitVel = flatDir.scale(2.0);
+        this.fallVel = 1.4;
+        this.neckVel = 2.5;
+        this.hipVelY = 2.2;
+      } else {
+        this.hitVel = flatDir.scale(4.0);
+        this.fallVel = 2.1;
+        this.neckVel = -4.2;
+        this.hipVelY = 1.1;
+      }
+    } else if (!this.isDead) {
+      const knockPos = this.pos.add(flatDir.scale(0.35));
+      if (!this.wouldCollideAt(knockPos.x, knockPos.z)) {
+        this.pos = knockPos;
+      }
+      this.angles.neck = -0.45;
+      this.twistVel = Math.max(-3.0, Math.min(3.0, sideDot * 8.0));
+      this.updateSkeleton();
+    }
+  }
+
+  getRenderables(list) {
+    const j = this.joints;
+    const limbs = [
+      [j.hips, j.chest],
+      [j.chest, j.neckTop],
+      [j.lSh, j.lElb], [j.lElb, j.lHand],
+      [j.rSh, j.rElb], [j.rElb, j.rHand],
+      [j.lHip, j.lKnee], [j.lKnee, j.lFoot],
+      [j.rHip, j.rKnee], [j.rKnee, j.rFoot]
+    ];
+
+    for (const [p1, p2] of limbs) {
+      const seg = projectSegment(p1, p2);
+      if (seg) {
+        list.push({
+          type: 'line',
+          depth: seg.avgZ,
+          s1: seg.s1,
+          s2: seg.s2,
+          thickness: Math.max(2, 0.17 * seg.s1.scale),
+          color: '#1a202c'
+        });
+      }
+    }
+
+    const jointNodes = [j.neckTop, j.lElb, j.rElb, j.lKnee, j.rKnee];
+    for (const jPos of jointNodes) {
+      const camPt = worldToCamera(jPos);
+      if (camPt.z > 0.2) {
+        const p = project(camPt);
+        list.push({
+          type: 'circle',
+          depth: camPt.z,
+          x: p.x, y: p.y,
+          r: Math.max(2, 0.1 * p.scale),
+          color: '#4a5568'
+        });
+      }
+    }
+
+    const headCam = worldToCamera(j.head);
+    if (headCam.z > 0.2) {
+      const hp = project(headCam);
+      list.push({
+        type: 'circle',
+        depth: headCam.z - 0.05,
+        x: hp.x, y: hp.y,
+        r: Math.max(3, 0.24 * hp.scale),
+        color: '#1a202c'
+      });
+    }
+
+    for (const sa of this.stuckArrows) {
+      const anchor = this.joints[sa.jointId] || this.joints.chest;
+      const totalYaw = (this.yaw + this.torsoTwist) - sa.initYaw;
+      let rotOffset = sa.offset.rotateY(totalYaw);
+      let rotDir = sa.dir.rotateY(totalYaw);
+      if (this.isDead) {
+        rotOffset = rotOffset.rotateAxis(this.fallAxis, this.fallAngle);
+        rotDir = rotDir.rotateAxis(this.fallAxis, this.fallAngle);
+      }
+      const tip = anchor.add(rotOffset);
+      const tail = tip.sub(rotDir.scale(1.15));
+      addArrowRenderable(list, tail, tip);
+    }
+  }
+}
+
+function addArrowRenderable(list, tail, tip) {
+  const seg = projectSegment(tail, tip);
+  if (!seg) return;
+  list.push({
+    type: 'line',
+    depth: seg.avgZ,
+    s1: seg.s1,
+    s2: seg.s2,
+    thickness: Math.max(1.5, 0.03 * seg.s1.scale),
+    color: '#d69e2e'
+  });
+  const fletchEnd = tail.add(tip.sub(tail).scale(0.18));
+  const fSeg = projectSegment(tail, fletchEnd);
+  if (fSeg) {
+    list.push({
+      type: 'line',
+      depth: fSeg.avgZ - 0.01,
+      s1: fSeg.s1,
+      s2: fSeg.s2,
+      thickness: Math.max(2.5, 0.065 * fSeg.s1.scale),
+      color: '#e53e3e'
+    });
+  }
+}
+
+// ================= 6. 遊戲狀態與隨機關卡生成（防重疊 + 階梯全視野） =================
+let currentLevel = 1;
+let totalScore = 0;
+let isPlaying = false;
+let isCharging = false;
+let chargePower = 0;
+const GRAVITY = 28;
+
+let boxes = [];
+let enemies = [];
+let arrows = [];
+let particles = [];
+
+function resetArrowCam() {
+  arrowCam.active = false;
+  arrowCam.arrow = null;
+  arrowCam.hitLocked = false;
+  arrowCam.holdTimer = 0;
+  document.getElementById('arrow-cam-badge').style.display = 'none';
+  if (isPlaying) {
+    crosshair.style.display = 'block';
+    chargeRing.style.display = 'block';
+  }
+}
+
+// 2D 矩形間距檢測，確保隨機生成的高台與箱子互不重疊交錯
+function isRectOverlapping(x, z, w, d, rectList, margin = 2.2) {
+  for (const r of rectList) {
+    if (
+      Math.abs(x - r.x) < (w + r.w) * 0.5 + margin &&
+      Math.abs(z - r.z) < (d + r.d) * 0.5 + margin
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function generateRandomLevel() {
+  resetArrowCam();
+  boxes = [];
+  enemies = [];
+  arrows = [];
+  particles = [];
+
+  // 地板
+  boxes.push(new Box3D(0, -1, 0, 150, 2, 150, '#48bb78'));
+
+  // 玩家狙擊高塔（確保高度足夠俯瞰全場）
+  const towerH = 8.5 + Math.random() * 5.5;
+  const towerX = (Math.random() - 0.5) * 18;
+  const towerZ = 36;
+  boxes.push(new Box3D(towerX, towerH / 2, towerZ, 6, towerH, 6, '#4a5568'));
+
+  player.pos = new Vec3(towerX, towerH + 1.7, towerZ);
+  const lookTarget = new Vec3(0, 2, -5).sub(player.pos).normalize();
+  player.yaw = Math.atan2(lookTarget.x, -lookTarget.z);
+  player.pitch = Math.asin(lookTarget.y);
+
+  camera.pos = player.pos.clone();
+  camera.yaw = player.yaw;
+  camera.pitch = player.pitch;
+
+  const colors = ['#718096', '#a0aec0', '#d69e2e', '#9b2c2c', '#2b6cb0'];
+  const platformCount = 5 + Math.min(currentLevel, 5);
+  const platforms = [];
+  const occupiedRects = [{ x: towerX, z: towerZ, w: 6, d: 6 }];
+
+  // 1. 生成互不重疊的高台，並採用「前低後高」階梯高度配置，確保後排敵人不會被前排高台完全擋住
+  let attempts = 0;
+  while (platforms.length < platformCount && attempts < 120) {
+    attempts++;
+    const w = 7 + Math.random() * 6;
+    const d = 7 + Math.random() * 6;
+    const px = (Math.random() - 0.5) * 44;
+    const pz = -28 + Math.random() * 44; // Z 範圍 -28 (最遠) ~ +16 (最近)
+
+    if (isRectOverlapping(px, pz, w, d, occupiedRects, 2.8)) continue;
+
+    // 距離玩家越遠（pz 越小），平台高度越往階梯上方遞增，保持清晰俯視射線
+    const distFactor = Math.max(0, Math.min(1, (18 - pz) / 46));
+    const h = 1.5 + distFactor * 6.5 + Math.random() * 1.8;
+
+    const col = colors[platforms.length % colors.length];
+    boxes.push(new Box3D(px, h / 2, pz, w, h, d, col));
+    occupiedRects.push({ x: px, z: pz, w, d });
+
+    // 矮牆掩體改為「半開放式（僅佔寬度 42% 且高度 0.72m）」，讓敵人上半身與頭部始終清晰可見
+    if (Math.random() > 0.35) {
+      const wallH = 0.72;
+      const wallSide = Math.random() > 0.5 ? 1 : -1;
+      const wallOffsetX = wallSide * (w * 0.22);
+      boxes.push(new Box3D(px + wallOffsetX, h + wallH / 2, pz + d / 2 - 0.35, w * 0.42, wallH, 0.45, '#2d3748'));
+    }
+
+    platforms.push({ x: px, y: h, z: pz, w: w - 1.6, d: d - 1.6 });
+  }
+
+  // 2. 生成地面空曠處的開闊巡邏區（供部分敵人在地面巡邏）
+  const groundZones = [];
+  let gAttempts = 0;
+  while (groundZones.length < 2 && gAttempts < 60) {
+    gAttempts++;
+    const gx = (Math.random() - 0.5) * 34;
+    const gz = -12 + Math.random() * 24;
+    if (!isRectOverlapping(gx, gz, 9, 9, occupiedRects, 2.0)) {
+      groundZones.push({ x: gx, y: 0, z: gz, w: 8, d: 8 });
+      occupiedRects.push({ x: gx, z: gz, w: 9, d: 9 });
+    }
+  }
+
+  // 3. 生成地面裝飾木箱（嚴格避開所有高台與地面巡邏區，絕不擋路穿模）
+  let boxCount = 0;
+  let bAttempts = 0;
+  while (boxCount < 6 && bAttempts < 80) {
+    bAttempts++;
+    const cw = 1.5 + Math.random() * 2.0;
+    const ch = 1.2 + Math.random() * 1.6;
+    const cd = 1.5 + Math.random() * 2.0;
+    const cx = (Math.random() - 0.5) * 42;
+    const cz = -22 + Math.random() * 38;
+
+    if (isRectOverlapping(cx, cz, cw, cd, occupiedRects, 1.8)) continue;
+    boxes.push(new Box3D(cx, ch / 2, cz, cw, ch, cd, '#8b5a2b'));
+    occupiedRects.push({ x: cx, z: cz, w: cw, d: cd });
+    boxCount++;
+  }
+
+  // 4. 在不重疊的高台與地面空曠區部署巡邏敵人
+  const allSpawnZones = [...platforms, ...groundZones];
+  const enemyCount = Math.min(allSpawnZones.length, 3 + Math.min(currentLevel, 5));
+
+  for (let i = 0; i < enemyCount; i++) {
+    const plat = allSpawnZones[i % allSpawnZones.length];
+    const axis = plat.w >= plat.d ? 'x' : 'z';
+    // 讓敵人沿著平台中線（遠離前緣矮牆）安全巡邏
+    const safeOffsetZ = plat.y > 0 ? -plat.d * 0.15 : 0;
+    const ex = plat.x;
+    const ez = plat.z + safeOffsetZ;
+    const range = Math.max(1.4, (axis === 'x' ? plat.w : plat.d) * 0.36);
+    enemies.push(new StickmanEnemy(ex, plat.y, ez, range, range, axis));
+  }
+
+  updateHUD();
+}
+
+// ================= 7. 射箭、跟箭視角與碰撞 =================
+function getAimLaunchParams(power) {
+  const { forward } = getBasisFromAngles(player.yaw, player.pitch);
+  const startPos = player.pos.add(forward.scale(0.6));
+  const speed = 24 + power * 48;
+  return {
+    startPos,
+    vel: forward.scale(speed)
+  };
+}
+
+function fireArrow(power) {
+  playSound('shoot');
+  const { startPos, vel } = getAimLaunchParams(power);
+
+  const newArrow = {
+    pos: startPos,
+    vel: vel,
+    stuck: false,
+    isTracked: true
+  };
+  arrows.push(newArrow);
+
+  arrowCam.active = true;
+  arrowCam.arrow = newArrow;
+  arrowCam.hitLocked = false;
+  arrowCam.holdTimer = 0;
+
+  crosshair.style.display = 'none';
+  chargeRing.style.display = 'none';
+  document.getElementById('arrow-cam-badge').textContent = '🏹 箭矢飛行追蹤中...';
+  document.getElementById('arrow-cam-badge').style.display = 'block';
+}
+
+function spawnBlood(pos, impactVel, count) {
+  for (let i = 0; i < count; i++) {
+    particles.push({
+      pos: pos.clone(),
+      vel: new Vec3(
+        (Math.random() - 0.5) * 5 + impactVel.x * 0.12,
+        Math.random() * 4 + 1.5,
+        (Math.random() - 0.5) * 5 + impactVel.z * 0.12
+      ),
+      life: 0.7 + Math.random() * 0.4
+    });
+  }
+}
+
+function updateArrows(dt) {
+  for (let i = arrows.length - 1; i >= 0; i--) {
+    const a = arrows[i];
+    if (a.stuck) continue;
+
+    const prevPos = a.pos.clone();
+    a.vel.y -= GRAVITY * dt;
+    a.pos = a.pos.add(a.vel.scale(dt));
+
+    let hit = false;
+    const steps = 4;
+    for (let s = 1; s <= steps; s++) {
+      const t = s / steps;
+      const sample = new Vec3(
+        prevPos.x + (a.pos.x - prevPos.x) * t,
+        prevPos.y + (a.pos.y - prevPos.y) * t,
+        prevPos.z + (a.pos.z - prevPos.z) * t
+      );
+
+      for (const enemy of enemies) {
+        for (const zone of enemy.hitZones) {
+          if (sample.sub(zone.pos).length() <= zone.r) {
+            enemy.takeHit(zone, a.vel, sample);
+
+            if (a.isTracked && arrowCam.active) {
+              const dir = a.vel.normalize();
+              arrowCam.arrow = null;
+              arrowCam.hitLocked = true;
+              arrowCam.holdTimer = 3.0;
+              arrowCam.targetPos = sample.sub(dir.scale(3.2)).add(new Vec3(0, 0.9, 0));
+              const lookVec = enemy.joints.chest.sub(arrowCam.targetPos).normalize();
+              arrowCam.targetYaw = Math.atan2(lookVec.x, -lookVec.z);
+              arrowCam.targetPitch = Math.asin(Math.max(-0.95, Math.min(0.95, lookVec.y)));
+              document.getElementById('arrow-cam-badge').textContent = '💥 命中目標！特寫中...';
+            }
+
+            arrows.splice(i, 1);
+            hit = true;
+            break;
+          }
+        }
+        if (hit) break;
+      }
+      if (hit) break;
+    }
+    if (hit) continue;
+
+    for (const box of boxes) {
+      if (box.containsPoint(a.pos)) {
+        a.stuck = true;
+        if (a.isTracked && arrowCam.active && !arrowCam.hitLocked) {
+          const dir = a.vel.normalize();
+          arrowCam.arrow = null;
+          arrowCam.hitLocked = true;
+          arrowCam.holdTimer = 0.65;
+          arrowCam.targetPos = a.pos.sub(dir.scale(2.2)).add(new Vec3(0, 0.5, 0));
+          const lookVec = a.pos.sub(arrowCam.targetPos).normalize();
+          arrowCam.targetYaw = Math.atan2(lookVec.x, -lookVec.z);
+          arrowCam.targetPitch = Math.asin(Math.max(-0.95, Math.min(0.95, lookVec.y)));
+          document.getElementById('arrow-cam-badge').textContent = '未命中目標';
+        }
+        break;
+      }
+    }
+
+    if (!a.stuck && a.isTracked && arrowCam.active && a.pos.length() > 130) {
+      resetArrowCam();
+    }
+  }
+}
+
+function updateCamera(dt) {
+  if (!arrowCam.active) {
+    camera.pos = player.pos.clone();
+    camera.yaw = player.yaw;
+    camera.pitch = player.pitch;
+    return;
+  }
+
+  if (arrowCam.arrow) {
+    const dir = arrowCam.arrow.vel.normalize();
+    const desiredPos = arrowCam.arrow.pos.sub(dir.scale(2.4)).add(new Vec3(0, 0.45, 0));
+    camera.pos = camera.pos.lerp(desiredPos, Math.min(1, dt * 18));
+
+    const lookDir = arrowCam.arrow.pos.add(dir.scale(4)).sub(camera.pos).normalize();
+    camera.yaw = Math.atan2(lookDir.x, -lookDir.z);
+    camera.pitch = Math.asin(Math.max(-0.95, Math.min(0.95, lookDir.y)));
+    camera.fov += (60 - camera.fov) * Math.min(1, dt * 10);
+  } else if (arrowCam.hitLocked) {
+    camera.pos = camera.pos.lerp(arrowCam.targetPos, Math.min(1, dt * 8));
+    camera.yaw += (arrowCam.targetYaw - camera.yaw) * Math.min(1, dt * 8);
+    camera.pitch += (arrowCam.targetPitch - camera.pitch) * Math.min(1, dt * 8);
+    camera.fov += (55 - camera.fov) * Math.min(1, dt * 8);
+
+    arrowCam.holdTimer -= dt;
+    if (arrowCam.holdTimer <= 0) {
+      resetArrowCam();
+      checkLevelClear();
+    }
+  }
+}
+
+// ================= 8. 第一人稱前景弓箭繪製 =================
+function drawFirstPersonBow() {
+  const pull = isCharging ? chargePower * 45 : 0;
+  const cx = width * 0.72;
+  const cy = height * 0.68 + pull * 0.25;
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(-0.18);
+
+  ctx.strokeStyle = '#6b3e26';
+  ctx.lineWidth = 10;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-20, -140);
+  ctx.quadraticCurveTo(-85, 0, -20, 140);
+  ctx.stroke();
+
+  ctx.strokeStyle = '#edf2f7';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(-20, -140);
+  ctx.lineTo(15 + pull, 0);
+  ctx.lineTo(-20, 140);
+  ctx.stroke();
+
+  const arrowTipX = -110 + pull;
+  const arrowTailX = 15 + pull;
+  ctx.strokeStyle = '#d69e2e';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(arrowTailX, 0);
+  ctx.lineTo(arrowTipX, 0);
+  ctx.stroke();
+
+  ctx.fillStyle = '#a0aec0';
+  ctx.beginPath();
+  ctx.moveTo(arrowTipX - 18, 0);
+  ctx.lineTo(arrowTipX, -6);
+  ctx.lineTo(arrowTipX, 6);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = '#e53e3e';
+  ctx.fillRect(arrowTailX - 18, -5, 16, 10);
+
+  ctx.restore();
+}
+
+// ================= 9. 控制與 UI 更新 =================
+const crosshair = document.getElementById('crosshair');
+const chargeRing = document.getElementById('charge-ring');
+
+function updateHUD() {
+  document.getElementById('level-text').textContent = currentLevel;
+  document.getElementById('enemy-text').textContent = enemies.filter(e => !e.isDead).length;
+  document.getElementById('score-text').textContent = totalScore;
+}
+
+function checkLevelClear() {
+  if (arrowCam.active) return;
+
+  if (enemies.filter(e => !e.isDead).length === 0) {
+    isPlaying = false;
+    document.exitPointerLock();
+    crosshair.style.display = 'none';
+    chargeRing.style.display = 'none';
+    document.getElementById('next-title').textContent = `第 ${currentLevel} 關完成！`;
+    document.getElementById('next-screen').style.display = 'flex';
+  }
+}
+
+function enterGame() {
+  if (audioCtx.state === 'suspended') audioCtx.resume();
+  document.getElementById('start-screen').style.display = 'none';
+  document.getElementById('next-screen').style.display = 'none';
+  document.getElementById('hud').style.display = 'flex';
+  document.getElementById('controls-hint').style.display = 'block';
+  crosshair.style.display = 'block';
+  chargeRing.style.display = 'block';
+  isPlaying = true;
+  canvas.requestPointerLock();
+}
+
+document.getElementById('start-btn').addEventListener('click', () => {
+  currentLevel = 1;
+  totalScore = 0;
+  generateRandomLevel();
+  enterGame();
+});
+
+document.getElementById('next-btn').addEventListener('click', () => {
+  currentLevel++;
+  generateRandomLevel();
+  enterGame();
+});
+
+canvas.addEventListener('click', () => {
+  if (isPlaying && document.pointerLockElement !== canvas) {
+    canvas.requestPointerLock();
+  }
+});
+
+document.addEventListener('mousemove', (e) => {
+  if (!isPlaying || arrowCam.active || document.pointerLockElement !== canvas) return;
+  const sens = 0.0022;
+  player.yaw += e.movementX * sens;
+  player.pitch -= e.movementY * sens;
+  player.pitch = Math.max(-Math.PI / 2.2, Math.min(Math.PI / 2.2, player.pitch));
+});
+
+document.addEventListener('mousedown', (e) => {
+  if (!isPlaying || arrowCam.active || e.button !== 0 || document.pointerLockElement !== canvas) return;
+  isCharging = true;
+  chargePower = 0.1;
+});
+
+document.addEventListener('mouseup', (e) => {
+  if (!isPlaying || e.button !== 0 || !isCharging) return;
+  isCharging = false;
+  fireArrow(chargePower);
+  chargePower = 0;
+  chargeRing.style.opacity = '0';
+});
+
+// ================= 10. 主遊戲與渲染迴圈 =================
+let lastTime = performance.now();
+
+function loop(now) {
+  requestAnimationFrame(loop);
+  const dt = Math.min((now - lastTime) / 1000, 0.05);
+  lastTime = now;
+
+  if (!arrowCam.active) {
+    if (isCharging) {
+      chargePower = Math.min(1.0, chargePower + dt * 1.15);
+      chargeRing.style.opacity = '1';
+      const scale = 1.6 - chargePower * 1.15;
+      chargeRing.style.transform = `translate(-50%, -50%) scale(${scale})`;
+      camera.fov += (65 - chargePower * 17 - camera.fov) * Math.min(1, dt * 8);
+    } else {
+      camera.fov += (65 - camera.fov) * Math.min(1, dt * 10);
+    }
+  }
+
+  enemies.forEach(e => e.update(dt));
+  updateArrows(dt);
+  updateCamera(dt);
+
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.life -= dt;
+    if (p.life <= 0) {
+      particles.splice(i, 1);
+    } else {
+      p.vel.y -= GRAVITY * 0.7 * dt;
+      p.pos = p.pos.add(p.vel.scale(dt));
+    }
+  }
+
+  const skyGrad = ctx.createLinearGradient(0, 0, 0, height);
+  skyGrad.addColorStop(0, '#4299e1');
+  skyGrad.addColorStop(1, '#bee3f8');
+  ctx.fillStyle = skyGrad;
+  ctx.fillRect(0, 0, width, height);
+
+  const renderList = [];
+  boxes.forEach(b => b.getRenderables(renderList));
+  enemies.forEach(e => e.getRenderables(renderList));
+
+  arrows.forEach(a => {
+    const dir = a.vel.normalize();
+    addArrowRenderable(renderList, a.pos.sub(dir.scale(1.15)), a.pos);
+  });
+
+  particles.forEach(p => {
+    const camPt = worldToCamera(p.pos);
+    if (camPt.z > 0.2) {
+      const proj = project(camPt);
+      renderList.push({
+        type: 'circle',
+        depth: camPt.z,
+        x: proj.x, y: proj.y,
+        r: Math.max(1.5, 0.06 * proj.scale),
+        color: '#c53030'
+      });
+    }
+  });
+
+  renderList.sort((a, b) => b.depth - a.depth);
+
+  for (const item of renderList) {
+    if (item.type === 'poly') {
+      ctx.beginPath();
+      ctx.moveTo(item.pts[0].x, item.pts[0].y);
+      for (let i = 1; i < item.pts.length; i++) {
+        ctx.lineTo(item.pts[i].x, item.pts[i].y);
+      }
+      ctx.closePath();
+      ctx.fillStyle = item.fill;
+      ctx.fill();
+      ctx.strokeStyle = item.stroke;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    } else if (item.type === 'line') {
+      ctx.strokeStyle = item.color;
+      ctx.lineWidth = item.thickness;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(item.s1.x, item.s1.y);
+      ctx.lineTo(item.s2.x, item.s2.y);
+      ctx.stroke();
+    } else if (item.type === 'circle') {
+      ctx.fillStyle = item.color;
+      ctx.beginPath();
+      ctx.arc(item.x, item.y, item.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  if (isPlaying && !arrowCam.active) {
+    drawFirstPersonBow();
+  }
+}
+
+generateRandomLevel();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
