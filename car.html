@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>秋名山 三寶</title>
+<title>秋明山三寶 藤原填海</title>
 <style>
   * {
     box-sizing: border-box;
@@ -25,6 +25,10 @@
     display: block;
     width: 100%;
     height: 100%;
+    cursor: grab;
+  }
+  canvas:active {
+    cursor: grabbing;
   }
   #ui-layer {
     position: absolute;
@@ -37,8 +41,10 @@
   .hud-top {
     display: flex;
     justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
     padding: 15px 25px;
-    font-size: 18px;
+    font-size: 16px;
     font-weight: bold;
     letter-spacing: 1px;
     text-shadow: 0 0 4px #000;
@@ -46,7 +52,7 @@
   .hud-box {
     border: 1.5px solid #fff;
     background: rgba(0, 0, 0, 0.75);
-    padding: 8px 14px;
+    padding: 7px 12px;
   }
   #turn-warning {
     position: absolute;
@@ -77,13 +83,61 @@
     opacity: 0;
     transition: opacity 0.1s;
   }
+  #steering-hud {
+    position: absolute;
+    bottom: 18px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    pointer-events: none;
+    opacity: 0.9;
+  }
+  #wheel-svg {
+    width: 112px;
+    height: 112px;
+    filter: drop-shadow(0 0 6px rgba(0, 0, 0, 0.9));
+    will-change: transform;
+  }
+  #steer-readout {
+    margin-top: 4px;
+    font-size: 12px;
+    font-weight: bold;
+    letter-spacing: 1px;
+    padding: 2px 8px;
+    border: 1px solid #fff;
+    background: rgba(0, 0, 0, 0.8);
+    white-space: nowrap;
+  }
+  #steer-guide-line {
+    position: absolute;
+    bottom: 142px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 240px;
+    height: 14px;
+    border-bottom: 1px dashed rgba(255, 255, 255, 0.45);
+    display: none;
+    pointer-events: none;
+  }
+  #steer-guide-dot {
+    position: absolute;
+    bottom: -5px;
+    left: 50%;
+    width: 10px;
+    height: 10px;
+    margin-left: -5px;
+    background: #fff;
+    border: 1px solid #000;
+  }
   #overlay {
     position: absolute;
     top: 0;
     left: 0;
     width: 100%;
     height: 100%;
-    background: rgba(0, 0, 0, 0.85);
+    background: rgba(0, 0, 0, 0.86);
     display: flex;
     flex-direction: column;
     justify-content: center;
@@ -103,17 +157,17 @@
   .subtitle {
     font-size: clamp(14px, 2.5vw, 18px);
     color: #ccc;
-    margin-bottom: 25px;
+    margin-bottom: 22px;
     letter-spacing: 2px;
   }
   .controls-info {
     border: 1px solid #888;
     padding: 15px 25px;
-    margin-bottom: 30px;
+    margin-bottom: 26px;
     font-size: 14px;
-    line-height: 1.8;
+    line-height: 1.85;
     background: #111;
-    max-width: 480px;
+    max-width: 520px;
   }
   button#start-btn {
     background: #000;
@@ -131,7 +185,6 @@
     background: #fff;
     color: #000;
   }
-  /* 手機/平板虛擬按鍵 */
   #touch-controls {
     position: absolute;
     bottom: 20px;
@@ -149,10 +202,10 @@
     pointer-events: auto;
   }
   .t-btn {
-    width: 68px;
-    height: 68px;
+    width: 64px;
+    height: 64px;
     border: 2px solid rgba(255, 255, 255, 0.8);
-    background: rgba(0, 0, 0, 0.6);
+    background: rgba(0, 0, 0, 0.65);
     color: #fff;
     font-size: 20px;
     font-weight: bold;
@@ -166,8 +219,8 @@
     color: #000;
   }
   .t-btn.wide {
-    width: 82px;
-    font-size: 16px;
+    width: 78px;
+    font-size: 15px;
   }
   @media (pointer: coarse), (max-width: 900px) {
     #touch-controls {
@@ -175,10 +228,20 @@
     }
     .hud-top {
       padding: 10px 12px;
-      font-size: 14px;
+      font-size: 13px;
     }
     .hud-box {
-      padding: 6px 10px;
+      padding: 5px 8px;
+    }
+    #steering-hud {
+      bottom: 96px;
+    }
+    #wheel-svg {
+      width: 86px;
+      height: 86px;
+    }
+    #steer-guide-line {
+      bottom: 196px;
     }
   }
 </style>
@@ -190,11 +253,30 @@
 <div id="ui-layer">
   <div class="hud-top">
     <div class="hud-box">TIME: <span id="time-display">00:00.00</span></div>
-    <div class="hud-box">PROGRESS: <span id="prog-display">0</span>%</div>
+    <div class="hud-box">RIVAL: <span id="rival-display">+0m</span></div>
+    <div class="hud-box">PROG: <span id="prog-display">0</span>%</div>
     <div class="hud-box"><span id="speed-display">0</span> KM/H</div>
   </div>
-  <div id="turn-warning"><< HAIRPIN</div>
+  <div id="turn-warning">&lt;&lt; HAIRPIN</div>
   <div id="drift-indicator">DRIFT // 甩尾中</div>
+
+  <div id="steer-guide-line">
+    <div id="steer-guide-dot"></div>
+  </div>
+
+  <div id="steering-hud">
+    <svg id="wheel-svg" viewBox="0 0 120 120">
+      <circle cx="60" cy="60" r="52" fill="rgba(8,8,8,0.75)" stroke="#ffffff" stroke-width="4.5"/>
+      <circle cx="60" cy="60" r="44" fill="none" stroke="#ffffff" stroke-width="1.2" stroke-dasharray="4 3"/>
+      <rect x="57" y="5" width="6" height="10" fill="#ffffff"/>
+      <line x1="16" y1="60" x2="46" y2="60" stroke="#ffffff" stroke-width="5"/>
+      <line x1="74" y1="60" x2="104" y2="60" stroke="#ffffff" stroke-width="5"/>
+      <line x1="60" y1="74" x2="60" y2="104" stroke="#ffffff" stroke-width="5"/>
+      <circle cx="60" cy="60" r="15" fill="#080808" stroke="#ffffff" stroke-width="2.5"/>
+      <text x="60" y="63" fill="#ffffff" font-size="8.5" font-weight="bold" text-anchor="middle" font-family="monospace">86</text>
+    </svg>
+    <div id="steer-readout">STEER: 0% [AUTO 回正]</div>
+  </div>
 
   <div id="touch-controls">
     <div class="touch-group">
@@ -211,12 +293,13 @@
 
 <div id="overlay">
   <h1>秋明山三寶 藤原填海</h1>
-  <div class="subtitle">AE86 WIREFRAME FULL DOWNHILL COURSE</div>
+  <div class="subtitle">AE86 vs RX-7 WIREFRAME DOWNHILL BATTLE</div>
   <div class="controls-info" id="result-box">
-    <div>【電腦鍵盤操作】</div>
-    <div>↑ / W：油門加速 ｜ ↓ / S：煞車倒車</div>
-    <div>← → / A D：左右轉向 ｜ 空白鍵 Space：甩尾</div>
-    <div style="margin-top:8px; color:#aaa;">※ 長直線下坡俯衝後，留意上方 HAIRPIN 急彎提示並拉手煞甩尾！</div>
+    <div>【擬真方向盤精準轉向】</div>
+    <div><strong>滑鼠左鍵壓住不放 + 左右移動</strong>：方向盤依位移精準定位不晃動（放開回正）</div>
+    <div style="margin-top:6px;">【鍵盤 / 觸控操作】</div>
+    <div>↑ / W：油門 ｜ ↓ / S：煞車 ｜ ← → / A D：微調轉向 ｜ 空白鍵：甩尾</div>
+    <div style="margin-top:8px; color:#aaa;">※ 追擊前方 RX-7 領跑車，過彎時拉手煞並用滑鼠微調方向盤反打修線！</div>
   </div>
   <button id="start-btn">點擊開始</button>
 </div>
@@ -228,13 +311,17 @@
   const overlay = document.getElementById('overlay');
   const startBtn = document.getElementById('start-btn');
   const timeDisplay = document.getElementById('time-display');
+  const rivalDisplay = document.getElementById('rival-display');
   const speedDisplay = document.getElementById('speed-display');
   const progDisplay = document.getElementById('prog-display');
   const driftIndicator = document.getElementById('drift-indicator');
   const turnWarning = document.getElementById('turn-warning');
   const resultBox = document.getElementById('result-box');
+  const wheelSvg = document.getElementById('wheel-svg');
+  const steerReadout = document.getElementById('steer-readout');
+  const steerGuideLine = document.getElementById('steer-guide-line');
+  const steerGuideDot = document.getElementById('steer-guide-dot');
 
-  // 畫面自適應調整
   let width = 0, height = 0, dpr = 1;
   function resize() {
     dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -247,9 +334,6 @@
   window.addEventListener('resize', resize);
   resize();
 
-  // ==========================================
-  // Web Audio API 原生合成音效系統 (引擎聲 + 輪胎尖叫 + 排氣回火聲)
-  // ==========================================
   class SoundEngine {
     constructor() {
       this.ctx = null;
@@ -258,6 +342,8 @@
       this.screechGain = null;
       this.screechFilter = null;
       this.noiseBuffer = null;
+      this.bgmTimer = null;
+      this.bgmStep = 0;
       this.initialized = false;
     }
 
@@ -309,6 +395,90 @@
       this.initialized = true;
     }
 
+    startBgm() {
+      if (!this.initialized) return;
+      this.stopBgm();
+      this.bgmStep = 0;
+      const stepMs = (60 / 148 / 4) * 1000;
+      const bassRoots = [
+        65.41, 65.41, 65.41, 65.41,
+        77.78, 77.78, 77.78, 77.78,
+        58.27, 58.27, 58.27, 58.27,
+        49.00, 49.00, 58.27, 65.41
+      ];
+
+      this.bgmTimer = setInterval(() => {
+        if (!this.ctx || this.ctx.state !== 'running') return;
+        const now = this.ctx.currentTime;
+        const step = this.bgmStep % 16;
+        const bar = Math.floor(this.bgmStep / 16) % 4;
+        const root = bassRoots[bar * 4 + Math.floor(step / 4)];
+
+        if (step % 4 === 0) {
+          const kickOsc = this.ctx.createOscillator();
+          const kickGain = this.ctx.createGain();
+          kickOsc.type = 'sine';
+          kickOsc.frequency.setValueAtTime(125, now);
+          kickOsc.frequency.exponentialRampToValueAtTime(38, now + 0.09);
+          kickGain.gain.setValueAtTime(0.11, now);
+          kickGain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+          kickOsc.connect(kickGain);
+          kickGain.connect(this.ctx.destination);
+          kickOsc.start(now);
+          kickOsc.stop(now + 0.1);
+        }
+
+        if (step % 2 === 0 || step % 4 === 3) {
+          const isHighOctave = (step % 4 === 2 || step % 4 === 3);
+          const freq = isHighOctave ? root * 2 : root;
+          const bassOsc = this.ctx.createOscillator();
+          const bassFilter = this.ctx.createBiquadFilter();
+          const bassGain = this.ctx.createGain();
+
+          bassOsc.type = 'sawtooth';
+          bassOsc.frequency.setValueAtTime(freq, now);
+
+          bassFilter.type = 'lowpass';
+          bassFilter.frequency.setValueAtTime(620, now);
+          bassFilter.frequency.exponentialRampToValueAtTime(160, now + 0.08);
+
+          bassGain.gain.setValueAtTime(0.055, now);
+          bassGain.gain.exponentialRampToValueAtTime(0.001, now + 0.085);
+
+          bassOsc.connect(bassFilter);
+          bassFilter.connect(bassGain);
+          bassGain.connect(this.ctx.destination);
+          bassOsc.start(now);
+          bassOsc.stop(now + 0.09);
+        }
+
+        if (step % 4 === 2 && this.noiseBuffer) {
+          const hat = this.ctx.createBufferSource();
+          hat.buffer = this.noiseBuffer;
+          const hatFilter = this.ctx.createBiquadFilter();
+          hatFilter.type = 'highpass';
+          hatFilter.frequency.value = 6500;
+          const hatGain = this.ctx.createGain();
+          hatGain.gain.setValueAtTime(0.028, now);
+          hatGain.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
+          hat.connect(hatFilter);
+          hatFilter.connect(hatGain);
+          hatGain.connect(this.ctx.destination);
+          hat.start(now);
+          hat.stop(now + 0.05);
+        }
+
+        this.bgmStep++;
+      }, stepMs);
+    }
+
+    stopBgm() {
+      if (this.bgmTimer) {
+        clearInterval(this.bgmTimer);
+        this.bgmTimer = null;
+      }
+    }
+
     update(speedRatio, isDrifting, driftIntensity) {
       if (!this.initialized) return;
       if (this.ctx.state === 'suspended') this.ctx.resume();
@@ -346,6 +516,7 @@
     }
 
     stopAll() {
+      this.stopBgm();
       if (!this.initialized) return;
       const now = this.ctx.currentTime;
       this.engineGain.gain.setTargetAtTime(0, now, 0.05);
@@ -368,10 +539,84 @@
   }
   const sound = new SoundEngine();
 
-  // ==========================================
-  // 輸入控制 (鍵盤 + 觸控)
-  // ==========================================
-  const input = { left: false, right: false, up: false, down: false, drift: false };
+  const input = {
+    left: false,
+    right: false,
+    up: false,
+    down: false,
+    drift: false,
+    wheelSteer: 0,
+    mouseDragging: false,
+    dragStartX: 0,
+    dragStartSteer: 0,
+    activeTouchId: null
+  };
+
+  function getMaxDragPixels() {
+    return Math.max(110, Math.min(200, width * 0.16));
+  }
+
+  canvas.addEventListener('mousedown', (e) => {
+    if (e.button !== 0 || gameState !== 'PLAYING') return;
+    input.mouseDragging = true;
+    input.dragStartX = e.clientX;
+    input.dragStartSteer = input.wheelSteer;
+    steerGuideLine.style.display = 'block';
+  });
+
+  window.addEventListener('mousemove', (e) => {
+    if (!input.mouseDragging) return;
+    const dx = e.clientX - input.dragStartX;
+    const maxPx = getMaxDragPixels();
+    const rawSteer = input.dragStartSteer + dx / maxPx;
+    input.wheelSteer = Math.max(-1, Math.min(1, rawSteer));
+  });
+
+  function stopMouseSteering() {
+    if (!input.mouseDragging) return;
+    input.mouseDragging = false;
+    steerGuideLine.style.display = 'none';
+  }
+  window.addEventListener('mouseup', (e) => {
+    if (e.button === 0) stopMouseSteering();
+  });
+  window.addEventListener('blur', stopMouseSteering);
+
+  canvas.addEventListener('touchstart', (e) => {
+    if (gameState !== 'PLAYING' || input.activeTouchId !== null) return;
+    const t = e.changedTouches[0];
+    input.activeTouchId = t.identifier;
+    input.mouseDragging = true;
+    input.dragStartX = t.clientX;
+    input.dragStartSteer = input.wheelSteer;
+    steerGuideLine.style.display = 'block';
+  }, { passive: true });
+
+  canvas.addEventListener('touchmove', (e) => {
+    if (!input.mouseDragging || input.activeTouchId === null) return;
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const t = e.changedTouches[i];
+      if (t.identifier === input.activeTouchId) {
+        const dx = t.clientX - input.dragStartX;
+        const maxPx = getMaxDragPixels() * 0.85;
+        input.wheelSteer = Math.max(-1, Math.min(1, input.dragStartSteer + dx / maxPx));
+        break;
+      }
+    }
+  }, { passive: true });
+
+  function endTouchSteer(e) {
+    if (input.activeTouchId === null) return;
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      if (e.changedTouches[i].identifier === input.activeTouchId) {
+        input.activeTouchId = null;
+        stopMouseSteering();
+        break;
+      }
+    }
+  }
+  canvas.addEventListener('touchend', endTouchSteer, { passive: true });
+  canvas.addEventListener('touchcancel', endTouchSteer, { passive: true });
 
   window.addEventListener('keydown', (e) => {
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
@@ -394,8 +639,8 @@
 
   function bindTouch(id, key) {
     const el = document.getElementById(id);
-    const onStart = (e) => { e.preventDefault(); input[key] = true; el.classList.add('active'); };
-    const onEnd = (e) => { e.preventDefault(); input[key] = false; el.classList.remove('active'); };
+    const onStart = (e) => { e.preventDefault(); e.stopPropagation(); input[key] = true; el.classList.add('active'); };
+    const onEnd = (e) => { e.preventDefault(); e.stopPropagation(); input[key] = false; el.classList.remove('active'); };
     el.addEventListener('touchstart', onStart, { passive: false });
     el.addEventListener('touchend', onEnd, { passive: false });
     el.addEventListener('touchcancel', onEnd, { passive: false });
@@ -409,58 +654,77 @@
   bindTouch('btn-brake', 'down');
   bindTouch('btn-drift', 'drift');
 
-  // ==========================================
-  // 秋明山加長全段賽道生成：長直線陡坡 + 連續髮夾彎
-  // ==========================================
+  function updateSteeringWheel(dt) {
+    const keyDir = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+
+    if (input.mouseDragging) {
+      // 滑鼠壓住拖曳時精準鎖定舵角
+    } else if (keyDir !== 0) {
+      input.wheelSteer += keyDir * 2.8 * dt;
+      input.wheelSteer = Math.max(-1, Math.min(1, input.wheelSteer));
+    } else {
+      const returnRate = 6.5;
+      input.wheelSteer *= Math.exp(-returnRate * dt);
+      if (Math.abs(input.wheelSteer) < 0.008) input.wheelSteer = 0;
+    }
+
+    const visualDeg = Math.round(input.wheelSteer * 270);
+    wheelSvg.style.transform = 'rotate(' + visualDeg + 'deg)';
+
+    const pct = Math.round(input.wheelSteer * 100);
+    const signStr = pct > 0 ? ('+' + pct + '%') : (pct + '%');
+    const modeTag = input.mouseDragging ? 'LOCKED 定位中' : 'AUTO 回正';
+    steerReadout.textContent = 'STEER: ' + signStr + ' [' + modeTag + ']';
+
+    if (input.mouseDragging) {
+      steerGuideDot.style.left = (50 + input.wheelSteer * 50) + '%';
+    }
+  }
+
   const trackPoints = [];
   const ROAD_HALF_WIDTH = 138;
+  const STEP_LEN = 36;
 
   function buildAkinaTrack() {
     trackPoints.length = 0;
     let x = 0, y = 0, z = 0;
     let heading = 0;
 
-    // 賽道區段設計: [長度步數, 曲率(弧度/步), 下坡斜率]
     const segments = [
-      // 【第一賽段：山頂起跑與高速長直線俯衝】
-      [45, 0.000, -1.5],   // 起跑直線下坡
-      [25, 0.024, -1.6],   // 高速右緩彎
-      [65, 0.000, -2.3],   // 第一段超長陡峭直線下坡 (全油門衝刺區)
-      [44, -0.062, -1.7],  // 1號髮夾彎 (左180度急彎)
-      [35, 0.000, -1.8],   // 出彎直線加速
-      [44, 0.062, -1.7],   // 2號髮夾彎 (右180度急彎)
+      [45, 0.000, -1.5],
+      [25, 0.024, -1.6],
+      [65, 0.000, -2.3],
+      [44, -0.062, -1.7],
+      [35, 0.000, -1.8],
+      [44, 0.062, -1.7],
 
-      // 【第二賽段：連續S彎與中段大下坡】
-      [22, -0.032, -1.6],  // 連續S彎-左
-      [24, 0.034, -1.6],   // 連續S彎-右
-      [20, -0.028, -1.5],  // 連續S彎-左
-      [75, 0.000, -2.5],   // 第二段超長大直線陡坡 (極速下衝段)
-      [46, 0.064, -1.7],   // 3號髮夾彎 (右180度急彎)
+      [22, -0.032, -1.6],
+      [24, 0.034, -1.6],
+      [20, -0.028, -1.5],
+      [75, 0.000, -2.5],
+      [46, 0.064, -1.7],
 
-      // 【第三賽段：秋明山名產・連續五連髮夾彎地獄】
-      [22, 0.000, -1.4],   // 短直線重煞車點
-      [46, -0.064, -1.7],  // 連髮夾彎 1 (左急彎)
-      [20, 0.000, -1.4],   // 短直線切換重心
-      [46, 0.064, -1.7],   // 連髮夾彎 2 (右急彎)
-      [20, 0.000, -1.4],   // 短直線切換重心
-      [46, -0.065, -1.8],  // 連髮夾彎 3 (左急彎)
-      [18, 0.000, -1.4],   // 極短直線
-      [46, 0.065, -1.8],   // 連髮夾彎 4 (右急彎)
-      [24, 0.000, -1.5],   // 直線
-      [48, -0.065, -1.8],  // 連髮夾彎 5 (最終大左髮夾彎)
+      [22, 0.000, -1.4],
+      [46, -0.064, -1.7],
+      [20, 0.000, -1.4],
+      [46, 0.064, -1.7],
+      [20, 0.000, -1.4],
+      [46, -0.065, -1.8],
+      [18, 0.000, -1.4],
+      [46, 0.065, -1.8],
+      [24, 0.000, -1.5],
+      [48, -0.065, -1.8],
 
-      // 【第四賽段：終點前全速下坡衝刺直線】
-      [25, 0.022, -1.9],   // 出彎右切
-      [70, 0.000, -2.4],   // 終點前最後長直線陡坡衝刺
-      [30, 0.000, -1.0]    // 終點緩衝區
+      [25, 0.022, -1.9],
+      [70, 0.000, -2.4],
+      [30, 0.000, -1.0]
     ];
 
-    const stepLen = 36;
     for (const [steps, turnRate, slope] of segments) {
       for (let i = 0; i < steps; i++) {
         heading += turnRate;
-        x += Math.sin(heading) * stepLen;
-        z += Math.cos(heading) * stepLen;
+        x += Math.sin(heading) * STEP_LEN;
+        z += Math.cos(heading) * STEP_LEN;
         y += slope;
         trackPoints.push({
           x, y, z,
@@ -475,34 +739,24 @@
   }
   buildAkinaTrack();
 
-  // ==========================================
-  // AE86 3D 線框模型定義
-  // ==========================================
   const ae86Vertices = [
-    // 底盤輪廓 (0..3)
     [-15.5, 6.8, 34], [15.5, 6.8, 34],
     [-16.5, 6.8, -34], [16.5, 6.8, -34],
-    // 車身中腰線 (4..13)
     [-16.8, 13.0, 35], [16.8, 13.0, 35],
     [-16.8, 15.0, 12], [16.8, 15.0, 12],
     [-14.5, 24.0, 2], [14.5, 24.0, 2],
     [-14.5, 24.0, -21], [14.5, 24.0, -21],
     [-16.8, 16.2, -34], [16.8, 16.2, -34],
-    // 跳燈 (14..17)
     [-13, 17.0, 31], [-7, 17.0, 31],
     [7, 17.0, 31], [13, 17.0, 31],
-    // 熊貓黑白雙色側邊特徵線 (18..21)
     [-17.0, 10.2, 34], [-17.0, 10.2, -34],
     [17.0, 10.2, 34], [17.0, 10.2, -34],
-    // 車尾左右長方形尾燈組 (22..29)
     [-15.4, 14.8, -34.2], [-5.2, 14.8, -34.2],
     [-15.4, 11.2, -34.2], [-5.2, 11.2, -34.2],
     [5.2, 14.8, -34.2], [15.4, 14.8, -34.2],
     [5.2, 11.2, -34.2], [15.4, 11.2, -34.2],
-    // 車尾後擋風玻璃框 (30..33)
     [-12.5, 22.8, -22], [12.5, 22.8, -22],
     [-14.5, 17.2, -32.5], [14.5, 17.2, -32.5],
-    // 右側單出砲彈排氣尾管 (34..37)
     [9.5, 5.2, -31], [11.5, 5.2, -31],
     [9.5, 4.8, -38.5], [11.5, 4.8, -38.5]
   ];
@@ -522,9 +776,34 @@
     [34,36], [35,37], [36,37]
   ];
 
-  // ==========================================
-  // 遊戲狀態與物理參數
-  // ==========================================
+  const rivalVertices = [
+    [-16.5, 6.2, 35], [16.5, 6.2, 35],
+    [-17.2, 6.2, -34], [17.2, 6.2, -34],
+    [-17.2, 11.5, 36], [17.2, 11.5, 36],
+    [-17.4, 14.0, 12], [17.4, 14.0, 12],
+    [-13.5, 22.2, 0], [13.5, 22.2, 0],
+    [-13.5, 21.8, -19], [13.5, 21.8, -19],
+    [-17.2, 15.2, -34], [17.2, 15.2, -34],
+    [-13.0, 15.2, -31], [-13.0, 21.5, -33],
+    [13.0, 15.2, -31], [13.0, 21.5, -33],
+    [-16.5, 21.5, -31], [16.5, 21.5, -31],
+    [-16.5, 21.5, -35.5], [16.5, 21.5, -35.5],
+    [-15.2, 13.8, -34.2], [15.2, 13.8, -34.2],
+    [-15.2, 10.6, -34.2], [15.2, 10.6, -34.2]
+  ];
+
+  const rivalEdges = [
+    [0,1], [1,3], [3,2], [2,0],
+    [0,4], [1,5], [2,12], [3,13],
+    [4,5], [4,6], [5,7], [6,7],
+    [6,8], [7,9], [8,9], [8,10], [9,11], [10,11],
+    [10,12], [11,13], [12,13],
+    [4,12], [5,13],
+    [14,15], [16,17],
+    [18,19], [19,21], [21,20], [20,18],
+    [22,23], [23,25], [25,24], [24,22]
+  ];
+
   let gameState = 'MENU';
   let startTime = 0;
   let elapsedTime = 0;
@@ -545,6 +824,19 @@
     trackIndex: 0
   };
 
+  const rival = {
+    progress: 14,
+    x: 0,
+    y: 0,
+    z: 0,
+    heading: 0,
+    driftAngle: 0,
+    lateralOffset: 24,
+    speed: 0,
+    finished: false,
+    finishTime: 0
+  };
+
   const tireMarks = [];
   const smokeParticles = [];
   const exhaustParticles = [];
@@ -555,6 +847,77 @@
     pitch: 0.16,
     fov: 540
   };
+
+  function updateRivalState(dt, isPreview = false) {
+    if (rival.finished && !isPreview) return;
+
+    const maxIdx = trackPoints.length - 4;
+    const idx = Math.min(maxIdx, Math.floor(rival.progress));
+    const nextIdx = Math.min(maxIdx, idx + 1);
+    const frac = rival.progress - idx;
+
+    const p1 = trackPoints[idx];
+    const p2 = trackPoints[nextIdx];
+
+    if (!isPreview) {
+      let lookTurn = 0;
+      for (let i = idx; i < Math.min(maxIdx, idx + 16); i++) {
+        lookTurn = Math.max(lookTurn, Math.abs(trackPoints[i].turnRate));
+      }
+
+      const slopeBonus = Math.max(0, (-p1.slope - 1.2) * 42);
+      let targetSpeed = lookTurn >= 0.055 ? 395 : (515 + slopeBonus);
+
+      const gapSteps = rival.progress - car.trackIndex;
+      if (gapSteps > 34) targetSpeed *= 0.88;
+      else if (gapSteps < -18) targetSpeed *= 1.04;
+
+      rival.speed += (targetSpeed - rival.speed) * Math.min(1, 3.2 * dt);
+      rival.progress += (rival.speed / STEP_LEN) * dt;
+
+      if (rival.progress >= maxIdx) {
+        rival.progress = maxIdx;
+        rival.finished = true;
+        rival.finishTime = elapsedTime;
+      }
+
+      const targetLat = Math.abs(p1.turnRate) > 0.02
+        ? Math.sign(p1.turnRate) * 46
+        : Math.sin(rival.progress * 0.04) * 26;
+      rival.lateralOffset += (targetLat - rival.lateralOffset) * Math.min(1, 3.5 * dt);
+
+      const targetDrift = Math.abs(p1.turnRate) >= 0.05 ? Math.sign(p1.turnRate) * 0.44 : p1.turnRate * 4.5;
+      rival.driftAngle += (targetDrift - rival.driftAngle) * Math.min(1, 7 * dt);
+
+      if (Math.abs(rival.driftAngle) > 0.28 && Math.random() < 0.35) {
+        smokeParticles.push({
+          x: rival.x + (Math.random() - 0.5) * 14,
+          y: rival.y + 2.5,
+          z: rival.z + (Math.random() - 0.5) * 14,
+          vx: (Math.random() - 0.5) * 20,
+          vy: 12 + Math.random() * 14,
+          vz: (Math.random() - 0.5) * 20,
+          size: 5 + Math.random() * 6,
+          life: 0.9
+        });
+      }
+    }
+
+    const baseX = p1.x + (p2.x - p1.x) * frac;
+    const baseY = p1.y + (p2.y - p1.y) * frac;
+    const baseZ = p1.z + (p2.z - p1.z) * frac;
+
+    let hDiff = p2.heading - p1.heading;
+    while (hDiff > Math.PI) hDiff -= Math.PI * 2;
+    while (hDiff < -Math.PI) hDiff += Math.PI * 2;
+    rival.heading = p1.heading + hDiff * frac;
+
+    const nx = Math.cos(rival.heading);
+    const nz = -Math.sin(rival.heading);
+    rival.x = baseX + nx * rival.lateralOffset;
+    rival.y = baseY;
+    rival.z = baseZ + nz * rival.lateralOffset;
+  }
 
   function updateCameraImmediately() {
     const camDist = 122;
@@ -580,6 +943,19 @@
     car.backfireTimer = 0;
     car.wasGasPressed = false;
     car.trackIndex = 1;
+
+    input.wheelSteer = 0;
+    input.mouseDragging = false;
+    steerGuideLine.style.display = 'none';
+
+    rival.progress = 11;
+    rival.lateralOffset = 28;
+    rival.driftAngle = 0;
+    rival.speed = 240;
+    rival.finished = false;
+    rival.finishTime = 0;
+    updateRivalState(0, true);
+
     tireMarks.length = 0;
     smokeParticles.length = 0;
     exhaustParticles.length = 0;
@@ -592,13 +968,11 @@
   startBtn.addEventListener('click', () => {
     sound.init();
     sound.playBeep(880, 0.15);
+    sound.startBgm();
     overlay.style.display = 'none';
     resetGame();
   });
 
-  // ==========================================
-  // 純原生軟體 3D 透視投影引擎
-  // ==========================================
   function project3D(wx, wy, wz) {
     let dx = wx - camera.x;
     let dy = wy - camera.y;
@@ -637,16 +1011,15 @@
     ctx.stroke();
   }
 
-  // ==========================================
-  // 物理模擬與特效更新
-  // ==========================================
   function updatePhysics(dt) {
     if (gameState !== 'PLAYING') return;
 
     elapsedTime = (performance.now() - startTime) / 1000;
 
+    updateSteeringWheel(dt);
+    updateRivalState(dt, false);
+
     const currentTp = trackPoints[car.trackIndex];
-    // 陡峭下坡給予額外重力俯衝加速度與極速上限加成
     const downhillBonus = Math.max(0, (-currentTp.slope - 1.2) * 55);
     const maxSpeed = 550 + downhillBonus;
     const accel = 325 + downhillBonus * 0.6;
@@ -659,7 +1032,6 @@
       car.vx += forwardX * accel * dt;
       car.vz += forwardZ * accel * dt;
     } else if (car.speed > 60 && currentTp.slope < -1.8) {
-      // 陡坡滑行重力牽引
       car.vx += forwardX * (downhillBonus * 0.45) * dt;
       car.vz += forwardZ * (downhillBonus * 0.45) * dt;
     }
@@ -676,7 +1048,6 @@
       currentSpeed = maxSpeed;
     }
 
-    // 偵測收油門或高轉速甩尾觸發排氣回火
     if (car.wasGasPressed && !input.up && currentSpeed > 220 && car.backfireTimer <= 0) {
       car.backfireTimer = 0.22;
       sound.playBackfire();
@@ -686,10 +1057,10 @@
       car.backfireTimer = Math.max(0, car.backfireTimer - dt);
     }
 
-    let steerInput = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+    const steerInput = input.wheelSteer;
     const speedFactor = Math.min(1, currentSpeed / 120);
 
-    const wantDrift = input.drift && currentSpeed > 150 && Math.abs(steerInput) > 0;
+    const wantDrift = input.drift && currentSpeed > 150 && Math.abs(steerInput) > 0.08;
     if (wantDrift) {
       car.isDrifting = true;
     } else if (!input.drift || currentSpeed < 110) {
@@ -698,7 +1069,7 @@
 
     car.isBraking = input.down || car.isDrifting;
 
-    const turnSpeed = car.isDrifting ? 2.6 : 1.98;
+    const turnSpeed = car.isDrifting ? 2.55 : 1.92;
     car.heading += steerInput * turnSpeed * speedFactor * dt;
 
     forwardX = Math.sin(car.heading);
@@ -742,7 +1113,6 @@
     const updatedTp = trackPoints[bestIdx];
     car.y = updatedTp.y;
 
-    // 護欄邊界碰撞檢測
     const relX = car.x - updatedTp.x;
     const relZ = car.z - updatedTp.z;
     const lateralOffset = relX * updatedTp.nx + relZ * updatedTp.nz;
@@ -757,7 +1127,6 @@
       car.vz *= 0.85;
     }
 
-    // 偵測前方 10 ~ 32 步是否有髮夾彎並顯示預警路標
     let upcomingTurn = 0;
     const lookAheadEnd = Math.min(trackPoints.length - 1, car.trackIndex + 32);
     for (let i = car.trackIndex + 6; i <= lookAheadEnd; i++) {
@@ -777,7 +1146,6 @@
     const cosV = Math.cos(visualHeading);
     const sinV = Math.sin(visualHeading);
 
-    // 排氣管尾氣粒子生成
     if (Math.random() < (input.up ? 0.55 : 0.2)) {
       const exX = car.x + 10.5 * cosV + (-39) * sinV;
       const exZ = car.z - 10.5 * sinV + (-39) * cosV;
@@ -793,7 +1161,6 @@
       });
     }
 
-    // 產生甩尾胎痕與白煙粒子
     const slipAmount = Math.abs(lateralVel);
     const activeDrifting = car.isDrifting || slipAmount > 65;
 
@@ -853,6 +1220,15 @@
     sound.update(Math.min(1, car.speed / 620), activeDrifting && car.speed > 100, slipAmount / 180);
     driftIndicator.style.opacity = (activeDrifting && car.speed > 100) ? '1' : '0';
 
+    const distDiffMeters = Math.round((rival.progress - car.trackIndex) * 4.2);
+    if (distDiffMeters > 0) {
+      rivalDisplay.textContent = '前方 ' + distDiffMeters + 'm';
+    } else if (distDiffMeters < 0) {
+      rivalDisplay.textContent = '領先 ' + Math.abs(distDiffMeters) + 'm';
+    } else {
+      rivalDisplay.textContent = '並排 0m';
+    }
+
     const progress = Math.min(100, Math.floor((car.trackIndex / (trackPoints.length - 4)) * 100));
     progDisplay.textContent = progress;
     speedDisplay.textContent = Math.floor(car.speed * 0.33);
@@ -862,7 +1238,6 @@
       finishRace();
     }
 
-    // 車尾追尾俯視攝影機
     const camDist = 122;
     const camHeight = 48;
 
@@ -880,11 +1255,12 @@
     const mins = Math.floor(sec / 60);
     const secs = Math.floor(sec % 60);
     const ms = Math.floor((sec % 1) * 100);
-    return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(ms).padStart(2, '0')}`;
+    return String(mins).padStart(2, '0') + ':' + String(secs).padStart(2, '0') + '.' + String(ms).padStart(2, '0');
   }
 
   function finishRace() {
     gameState = 'FINISHED';
+    stopMouseSteering();
     sound.stopAll();
     sound.playBeep(523, 0.12);
     setTimeout(() => sound.playBeep(659, 0.12), 130);
@@ -892,27 +1268,29 @@
 
     driftIndicator.style.opacity = '0';
     turnWarning.style.opacity = '0';
-    resultBox.innerHTML = `
-      <div style="font-size:20px; font-weight:bold; margin-bottom:8px;">秋明山全段下坡完賽！</div>
-      <div style="font-size:26px; border:1px solid #fff; padding:8px; margin:10px 0;">
-        完賽時間：${formatTime(elapsedTime)}
-      </div>
-      <div style="color:#bbb;">成功征服長直線俯衝與五連髮夾彎！</div>
-    `;
+
+    const beatRival = !rival.finished || elapsedTime <= rival.finishTime;
+    const battleResult = beatRival
+      ? '【勝出】成功超越 RX-7 領跑車，制霸秋明山！'
+      : '【惜敗】RX-7 領跑車快了 ' + (elapsedTime - rival.finishTime).toFixed(2) + ' 秒！';
+
+    resultBox.innerHTML =
+      '<div style="font-size:20px; font-weight:bold; margin-bottom:8px;">秋明山全段下坡完賽！</div>' +
+      '<div style="font-size:26px; border:1px solid #fff; padding:8px; margin:10px 0;">完賽時間：' +
+      formatTime(elapsedTime) +
+      '</div>' +
+      '<div style="color:#fff; font-weight:bold;">' + battleResult + '</div>';
+
     startBtn.textContent = '再次挑戰';
     overlay.style.display = 'flex';
   }
 
-  // ==========================================
-  // 黑白線條 3D 場景與 AE86 渲染
-  // ==========================================
   function render() {
     ctx.fillStyle = '#080808';
     ctx.fillRect(0, 0, width, height);
 
     drawMountainHorizon();
 
-    // 1. 繪製 3D 賽道與護欄 (加長前方可視距離至 85 節點以看清長直線)
     const startIdx = Math.max(0, car.trackIndex - 15);
     const endIdx = Math.min(trackPoints.length - 1, car.trackIndex + 85);
 
@@ -924,275 +1302,320 @@
       const l1z = p1.z - p1.nz * ROAD_HALF_WIDTH;
       const r1x = p1.x + p1.nx * ROAD_HALF_WIDTH;
       const r1z = p1.z + p1.nz * ROAD_HALF_WIDTH;
-
-      const l2x = p2.x - p2.nx * ROAD_HALF_WIDTH;
-      const l2z = p2.z - p2.nz * ROAD_HALF_WIDTH;
-      const r2x = p2.x + p2.nx * ROAD_HALF_WIDTH;
-      const r2z = p2.z + p2.nz * ROAD_HALF_WIDTH;
-
-      const distAlpha = Math.max(0.12, 1 - (i - car.trackIndex) / 85);
-      const roadColor = `rgba(255, 255, 255, ${distAlpha})`;
-      const railColor = `rgba(200, 200, 200, ${distAlpha * 0.85})`;
-
-      drawLine3D(l1x, p1.y, l1z, l2x, p2.y, l2z, roadColor, 2);
-      drawLine3D(r1x, p1.y, r1z, r2x, p2.y, r2z, roadColor, 2);
-
-      const railH = 14;
-      drawLine3D(l1x, p1.y + railH, l1z, l2x, p2.y + railH, l2z, railColor, 1.2);
-      drawLine3D(r1x, p1.y + railH, r1z, r2x, p2.y + railH, r2z, railColor, 1.2);
-      if (i % 2 === 0) {
-        drawLine3D(l1x, p1.y, l1z, l1x, p1.y + railH, l1z, railColor, 1);
-        drawLine3D(r1x, p1.y, r1z, r1x, p1.y + railH, r1z, railColor, 1);
-      }
-
-      // 髪夾彎外側加上反光導向標示斜線，幫助判斷急彎角度
-      if (Math.abs(p1.turnRate) >= 0.055 && i % 3 === 0) {
-        if (p1.turnRate < 0) {
-          drawLine3D(r1x, p1.y + 3, r1z, r1x, p1.y + railH - 2, r1z, '#ffffff', 2.4);
-        } else {
-          drawLine3D(l1x, p1.y + 3, l1z, l1x, p1.y + railH - 2, l1z, '#ffffff', 2.4);
-        }
-      }
-
-      if (i % 3 === 0) {
-        drawLine3D(p1.x, p1.y, p1.z, p2.x, p2.y, p2.z, `rgba(255, 255, 255, ${distAlpha * 0.7})`, 1.5);
-      }
-
-      if (i === trackPoints.length - 4) {
-        drawLine3D(l1x, p1.y + 1, l1z, r1x, p1.y + 1, r1z, '#ffffff', 4);
-        drawLine3D(l1x, p1.y + 45, l1z, r1x, p1.y + 45, r1z, '#ffffff', 3);
-        drawLine3D(l1x, p1.y, l1z, l1x, p1.y + 45, l1z, '#ffffff', 2.5);
-        drawLine3D(r1x, p1.y, r1z, r1x, p1.y + 45, r1z, '#ffffff', 2.5);
-      }
-    }
-
-    // 2. 繪製甩尾胎痕
-    for (let i = 0; i < tireMarks.length; i++) {
-      const tm = tireMarks[i];
-      drawLine3D(tm.x1, tm.y1, tm.z1, tm.x2, tm.y2, tm.z2, 'rgba(255, 255, 255, 0.8)', 2.6);
-    }
-
-    // 3. 繪製 AE86 線框車體
-    drawAE86();
-
-    // 4. 繪製排氣尾管煙圈
-    for (const p of exhaustParticles) {
-      const proj = project3D(p.x, p.y, p.z);
-      if (!proj) continue;
-      const radius = Math.max(1.2, p.size * proj.scale);
-      ctx.strokeStyle = `rgba(255, 255, 255, ${p.life * 0.55})`;
-      ctx.lineWidth = 1.0;
-      ctx.beginPath();
-      ctx.arc(proj.x, proj.y, radius, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-
-    // 5. 繪製甩尾白煙塵
-    for (const p of smokeParticles) {
-      const proj = project3D(p.x, p.y, p.z);
-      if (!proj) continue;
-      const radius = Math.max(2, p.size * proj.scale);
-      ctx.strokeStyle = `rgba(255, 255, 255, ${p.life * 0.85})`;
-      ctx.lineWidth = 1.3;
-      ctx.beginPath();
-      ctx.arc(proj.x, proj.y, radius, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-  }
-
-  function drawMountainHorizon() {
-    const horizonY = height * 0.43;
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    const offset = (camera.yaw * 240) % width;
-    for (let x = -width; x <= width * 2; x += 45) {
-      const wx = x - offset;
-      const peak = Math.sin(x * 0.008) * 35 + Math.cos(x * 0.019) * 22;
-      if (x === -width) ctx.moveTo(wx, horizonY - peak);
-      else ctx.lineTo(wx, horizonY - peak);
-    }
-    ctx.stroke();
-  }
-
-  function drawAE86() {
-    const visualAngle = car.heading + car.driftAngle;
-    const cosA = Math.cos(visualAngle);
-    const sinA = Math.sin(visualAngle);
-
-    const toWorld = (lx, ly, lz) => ({
-      x: car.x + lx * cosA + lz * sinA,
-      y: car.y + ly,
-      z: car.z - lx * sinA + lz * cosA
-    });
-
-    const projectedVerts = ae86Vertices.map(([lx, ly, lz]) => {
-      const w = toWorld(lx, ly, lz);
-      return project3D(w.x, w.y, w.z);
-    });
-
-    // 1. 繪製四顆獨立懸吊輪胎
-    const steerAngle = ((input.right ? 1 : 0) - (input.left ? 1 : 0)) * 0.35;
-    const wheels = [
-      { x: -16.8, y: 5.0, z: 22, steer: steerAngle, width: 3.4 },
-      { x: 16.8, y: 5.0, z: 22, steer: steerAngle, width: 3.4 },
-      { x: -17.0, y: 5.0, z: -22, steer: 0, width: 4.0 },
-      { x: 17.0, y: 5.0, z: -22, steer: 0, width: 4.0 }
-    ];
-
-    for (const w of wheels) {
-      const totalAngle = visualAngle + w.steer;
-      const wc = Math.cos(totalAngle);
-      const ws = Math.sin(totalAngle);
-      const centerX = car.x + w.x * cosA + w.z * sinA;
-      const centerZ = car.z - w.x * sinA + w.z * cosA;
-
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 1.6;
-
-      for (const sideOff of [-w.width * 0.5, w.width * 0.5]) {
-        ctx.beginPath();
-        const segs = 12;
-        for (let s = 0; s <= segs; s++) {
-          const theta = (s / segs) * Math.PI * 2;
-          const r = 5.0;
-          const ly = w.y + Math.sin(theta) * r;
-          const lz = Math.cos(theta) * r;
-          const wx = centerX + sideOff * wc + lz * ws;
-          const wz = centerZ - sideOff * ws + lz * wc;
-          const p = project3D(wx, car.y + ly, wz);
-          if (!p) continue;
-          if (s === 0) ctx.moveTo(p.x, p.y);
-          else ctx.lineTo(p.x, p.y);
-        }
-        ctx.stroke();
-      }
-    }
-
-    // 2. 純黑車身遮罩
-    const hullIndices = [0, 4, 6, 8, 10, 12, 2, 3, 13, 11, 9, 7, 5, 1];
-    ctx.fillStyle = '#080808';
-    ctx.beginPath();
-    let validHull = true;
-    for (let i = 0; i < hullIndices.length; i++) {
-      const p = projectedVerts[hullIndices[i]];
-      if (!p) { validHull = false; break; }
-      if (i === 0) ctx.moveTo(p.x, p.y);
-      else ctx.lineTo(p.x, p.y);
-    }
-    if (validHull) {
-      ctx.closePath();
-      ctx.fill();
-    }
-
-    // 3. 繪製 AE86 白色線框骨架
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 1.8;
-    for (const [i1, i2] of ae86Edges) {
-      const p1 = projectedVerts[i1];
-      const p2 = projectedVerts[i2];
-      if (!p1 || !p2) continue;
-      ctx.beginPath();
-      ctx.moveTo(p1.x, p1.y);
-      ctx.lineTo(p2.x, p2.y);
-      ctx.stroke();
-    }
-
-    // 4. 車尾燈光特效
-    const leftTail = [projectedVerts[22], projectedVerts[23], projectedVerts[25], projectedVerts[24]];
-    const rightTail = [projectedVerts[26], projectedVerts[27], projectedVerts[29], projectedVerts[28]];
-
-    if (leftTail.every(Boolean) && rightTail.every(Boolean)) {
-      if (car.isBraking) {
-        ctx.save();
-        ctx.fillStyle = '#ffffff';
-        ctx.shadowColor = '#ffffff';
-        ctx.shadowBlur = 14;
-        for (const quad of [leftTail, rightTail]) {
-          ctx.beginPath();
-          ctx.moveTo(quad[0].x, quad[0].y);
-          ctx.lineTo(quad[1].x, quad[1].y);
-          ctx.lineTo(quad[2].x, quad[2].y);
-          ctx.lineTo(quad[3].x, quad[3].y);
-          ctx.closePath();
-          ctx.fill();
-        }
-        ctx.restore();
-      } else {
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 1.2;
-        for (const quad of [leftTail, rightTail]) {
-          const midL_y = (quad[0].y + quad[3].y) * 0.5;
-          const midR_y = (quad[1].y + quad[2].y) * 0.5;
-          ctx.beginPath();
-          ctx.moveTo(quad[0].x, midL_y);
-          ctx.lineTo(quad[1].x, midR_y);
-          ctx.stroke();
-        }
-      }
-    }
-
-    // 5. 排氣管回火特效
-    if (car.backfireTimer > 0) {
-      const flameLen = 10 + Math.random() * 14;
-      const baseW = toWorld(10.5, 4.8, -38.8);
-      const tipW = toWorld(10.5 + (Math.random() - 0.5) * 2.5, 4.8 + (Math.random() - 0.5) * 2, -38.8 - flameLen);
-      const sideLW = toWorld(8.6, 4.8, -41.5);
-      const sideRW = toWorld(12.4, 4.8, -41.5);
-
-      const pBase = project3D(baseW.x, baseW.y, baseW.z);
-      const pTip = project3D(tipW.x, tipW.y, tipW.z);
-      const pSideL = project3D(sideLW.x, sideLW.y, sideLW.z);
-      const pSideR = project3D(sideRW.x, sideRW.y, sideRW.z);
-
-      if (pBase && pTip && pSideL && pSideR) {
-        ctx.save();
-        ctx.fillStyle = '#ffffff';
-        ctx.strokeStyle = '#ffffff';
-        ctx.shadowColor = '#ffffff';
-        ctx.shadowBlur = 16;
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.moveTo(pBase.x, pBase.y);
-        ctx.lineTo(pSideL.x, pSideL.y);
-        ctx.lineTo(pTip.x, pTip.y);
-        ctx.lineTo(pSideR.x, pSideR.y);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-        ctx.restore();
-      }
-    }
-  }
-
-  // ==========================================
-  // 主迴圈
-  // ==========================================
-  let lastTime = performance.now();
-  function loop(now) {
-    const dt = Math.min(0.05, (now - lastTime) / 1000);
-    lastTime = now;
-
-    if (gameState === 'MENU') {
-      const t = now * 0.0005;
-      car.x = trackPoints[2].x;
-      car.y = trackPoints[2].y;
-      car.z = trackPoints[2].z;
-      car.heading = trackPoints[2].heading;
-      camera.yaw = car.heading + Math.sin(t) * 0.35;
-      camera.x = car.x - Math.sin(camera.yaw) * 122;
-      camera.z = car.z - Math.cos(camera.yaw) * 122;
-      camera.y = car.y + 48;
-    } else {
-      updatePhysics(dt);
-    }
-
-    render();
-    requestAnimationFrame(loop);
-  }
-
-  requestAnimationFrame(loop);
+const l2x = p2.x - p2.nx * ROAD_HALF_WIDTH;
+const l2z = p2.z - p2.nz * ROAD_HALF_WIDTH;
+const r2x = p2.x + p2.nx * ROAD_HALF_WIDTH;
+const r2z = p2.z + p2.nz * ROAD_HALF_WIDTH;
+const distAlpha = Math.max(0.12, 1 - (i - car.trackIndex) / 85);
+const roadColor = 'rgba(255, 255, 255, ' + distAlpha + ')';
+const railColor = 'rgba(200, 200, 200, ' + (distAlpha * 0.85) + ')';
+drawLine3D(l1x, p1.y, l1z, l2x, p2.y, l2z, roadColor, 2);
+drawLine3D(r1x, p1.y, r1z, r2x, p2.y, r2z, roadColor, 2);
+const railH = 14;
+drawLine3D(l1x, p1.y + railH, l1z, l2x, p2.y + railH, l2z, railColor, 1.2);
+drawLine3D(r1x, p1.y + railH, r1z, r2x, p2.y + railH, r2z, railColor, 1.2);
+if (i % 2 === 0) {
+drawLine3D(l1x, p1.y, l1z, l1x, p1.y + railH, l1z, railColor, 1);
+drawLine3D(r1x, p1.y, r1z, r1x, p1.y + railH, r1z, railColor, 1);
+}
+if (Math.abs(p1.turnRate) >= 0.055 && i % 3 === 0) {
+if (p1.turnRate < 0) {
+drawLine3D(r1x, p1.y + 3, r1z, r1x, p1.y + railH - 2, r1z, '#ffffff', 2.4);
+} else {
+drawLine3D(l1x, p1.y + 3, l1z, l1x, p1.y + railH - 2, l1z, '#ffffff', 2.4);
+}
+}
+if (i % 3 === 0) {
+drawLine3D(p1.x, p1.y, p1.z, p2.x, p2.y, p2.z, 'rgba(255, 255, 255, ' + (distAlpha * 0.7) + ')', 1.5);
+}
+if (i === trackPoints.length - 4) {
+drawLine3D(l1x, p1.y + 1, l1z, r1x, p1.y + 1, r1z, '#ffffff', 4);
+drawLine3D(l1x, p1.y + 45, l1z, r1x, p1.y + 45, r1z, '#ffffff', 3);
+drawLine3D(l1x, p1.y, l1z, l1x, p1.y + 45, l1z, '#ffffff', 2.5);
+drawLine3D(r1x, p1.y, r1z, r1x, p1.y + 45, r1z, '#ffffff', 2.5);
+}
+}
+for (let i = 0; i < tireMarks.length; i++) {
+const tm = tireMarks[i];
+drawLine3D(tm.x1, tm.y1, tm.z1, tm.x2, tm.y2, tm.z2, 'rgba(255, 255, 255, 0.8)', 2.6);
+}
+const rivalAhead = rival.progress >= car.trackIndex;
+if (rivalAhead) {
+drawRivalCar();
+drawAE86();
+} else {
+drawAE86();
+drawRivalCar();
+}
+for (const p of exhaustParticles) {
+const proj = project3D(p.x, p.y, p.z);
+if (!proj) continue;
+const radius = Math.max(1.2, p.size * proj.scale);
+ctx.strokeStyle = 'rgba(255, 255, 255, ' + (p.life * 0.55) + ')';
+ctx.lineWidth = 1.0;
+ctx.beginPath();
+ctx.arc(proj.x, proj.y, radius, 0, Math.PI * 2);
+ctx.stroke();
+}
+for (const p of smokeParticles) {
+const proj = project3D(p.x, p.y, p.z);
+if (!proj) continue;
+const radius = Math.max(2, p.size * proj.scale);
+ctx.strokeStyle = 'rgba(255, 255, 255, ' + (p.life * 0.85) + ')';
+ctx.lineWidth = 1.3;
+ctx.beginPath();
+ctx.arc(proj.x, proj.y, radius, 0, Math.PI * 2);
+ctx.stroke();
+}
+}
+function drawMountainHorizon() {
+const horizonY = height * 0.43;
+ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+ctx.lineWidth = 1.2;
+ctx.beginPath();
+const offset = (camera.yaw * 240) % width;
+for (let x = -width; x <= width * 2; x += 45) {
+const wx = x - offset;
+const peak = Math.sin(x * 0.008) * 35 + Math.cos(x * 0.019) * 22;
+if (x === -width) ctx.moveTo(wx, horizonY - peak);
+else ctx.lineTo(wx, horizonY - peak);
+}
+ctx.stroke();
+}
+function drawRivalCar() {
+const visualAngle = rival.heading + rival.driftAngle;
+const cosA = Math.cos(visualAngle);
+const sinA = Math.sin(visualAngle);
+const toWorld = (lx, ly, lz) => ({
+x: rival.x + lx * cosA + lz * sinA,
+y: rival.y + ly,
+z: rival.z - lx * sinA + lz * cosA
+});
+const projectedVerts = rivalVertices.map(([lx, ly, lz]) => {
+const w = toWorld(lx, ly, lz);
+return project3D(w.x, w.y, w.z);
+});
+if (!projectedVerts.some(Boolean)) return;
+const wheels = [
+{ x: -17.2, y: 4.8, z: 22, width: 3.6 },
+{ x: 17.2, y: 4.8, z: 22, width: 3.6 },
+{ x: -17.5, y: 4.8, z: -22, width: 4.2 },
+{ x: 17.5, y: 4.8, z: -22, width: 4.2 }
+];
+for (const w of wheels) {
+const centerX = rival.x + w.x * cosA + w.z * sinA;
+const centerZ = rival.z - w.x * sinA + w.z * cosA;
+ctx.strokeStyle = '#ffffff';
+ctx.lineWidth = 1.4;
+for (const sideOff of [-w.width * 0.5, w.width * 0.5]) {
+ctx.beginPath();
+const segs = 10;
+for (let s = 0; s <= segs; s++) {
+const theta = (s / segs) * Math.PI * 2;
+const r = 4.8;
+const ly = w.y + Math.sin(theta) * r;
+const lz = Math.cos(theta) * r;
+const wx = centerX + sideOff * cosA + lz * sinA;
+const wz = centerZ - sideOff * sinA + lz * cosA;
+const p = project3D(wx, rival.y + ly, wz);
+if (!p) continue;
+if (s === 0) ctx.moveTo(p.x, p.y);
+else ctx.lineTo(p.x, p.y);
+}
+ctx.stroke();
+}
+}
+const hullIndices = [0, 4, 6, 8, 10, 12, 2, 3, 13, 11, 9, 7, 5, 1];
+ctx.fillStyle = '#080808';
+ctx.beginPath();
+let validHull = true;
+for (let i = 0; i < hullIndices.length; i++) {
+const p = projectedVerts[hullIndices[i]];
+if (!p) { validHull = false; break; }
+if (i === 0) ctx.moveTo(p.x, p.y);
+else ctx.lineTo(p.x, p.y);
+}
+if (validHull) {
+ctx.closePath();
+ctx.fill();
+}
+ctx.strokeStyle = '#ffffff';
+ctx.lineWidth = 1.6;
+for (const [i1, i2] of rivalEdges) {
+const p1 = projectedVerts[i1];
+const p2 = projectedVerts[i2];
+if (!p1 || !p2) continue;
+ctx.beginPath();
+ctx.moveTo(p1.x, p1.y);
+ctx.lineTo(p2.x, p2.y);
+ctx.stroke();
+}
+const tagWorld = toWorld(0, 34, -10);
+const pTag = project3D(tagWorld.x, tagWorld.y, tagWorld.z);
+if (pTag && pTag.z < 2200) {
+ctx.save();
+ctx.font = 'bold 12px monospace';
+ctx.textAlign = 'center';
+ctx.fillStyle = '#ffffff';
+ctx.fillText('▼ RIVAL RX-7', pTag.x, pTag.y);
+ctx.restore();
+}
+}
+function drawAE86() {
+const visualAngle = car.heading + car.driftAngle;
+const cosA = Math.cos(visualAngle);
+const sinA = Math.sin(visualAngle);
+const toWorld = (lx, ly, lz) => ({
+x: car.x + lx * cosA + lz * sinA,
+y: car.y + ly,
+z: car.z - lx * sinA + lz * cosA
+});
+const projectedVerts = ae86Vertices.map(([lx, ly, lz]) => {
+const w = toWorld(lx, ly, lz);
+return project3D(w.x, w.y, w.z);
+});
+const steerAngle = input.wheelSteer * 0.38;
+const wheels = [
+{ x: -16.8, y: 5.0, z: 22, steer: steerAngle, width: 3.4 },
+{ x: 16.8, y: 5.0, z: 22, steer: steerAngle, width: 3.4 },
+{ x: -17.0, y: 5.0, z: -22, steer: 0, width: 4.0 },
+{ x: 17.0, y: 5.0, z: -22, steer: 0, width: 4.0 }
+];
+for (const w of wheels) {
+const totalAngle = visualAngle + w.steer;
+const wc = Math.cos(totalAngle);
+const ws = Math.sin(totalAngle);
+const centerX = car.x + w.x * cosA + w.z * sinA;
+const centerZ = car.z - w.x * sinA + w.z * cosA;
+ctx.strokeStyle = '#ffffff';
+ctx.lineWidth = 1.6;
+for (const sideOff of [-w.width * 0.5, w.width * 0.5]) {
+ctx.beginPath();
+const segs = 12;
+for (let s = 0; s <= segs; s++) {
+const theta = (s / segs) * Math.PI * 2;
+const r = 5.0;
+const ly = w.y + Math.sin(theta) * r;
+const lz = Math.cos(theta) * r;
+const wx = centerX + sideOff * wc + lz * ws;
+const wz = centerZ - sideOff * ws + lz * wc;
+const p = project3D(wx, car.y + ly, wz);
+if (!p) continue;
+if (s === 0) ctx.moveTo(p.x, p.y);
+else ctx.lineTo(p.x, p.y);
+}
+ctx.stroke();
+}
+}
+const hullIndices = [0, 4, 6, 8, 10, 12, 2, 3, 13, 11, 9, 7, 5, 1];
+ctx.fillStyle = '#080808';
+ctx.beginPath();
+let validHull = true;
+for (let i = 0; i < hullIndices.length; i++) {
+const p = projectedVerts[hullIndices[i]];
+if (!p) { validHull = false; break; }
+if (i === 0) ctx.moveTo(p.x, p.y);
+else ctx.lineTo(p.x, p.y);
+}
+if (validHull) {
+ctx.closePath();
+ctx.fill();
+}
+ctx.strokeStyle = '#ffffff';
+ctx.lineWidth = 1.8;
+for (const [i1, i2] of ae86Edges) {
+const p1 = projectedVerts[i1];
+const p2 = projectedVerts[i2];
+if (!p1 || !p2) continue;
+ctx.beginPath();
+ctx.moveTo(p1.x, p1.y);
+ctx.lineTo(p2.x, p2.y);
+ctx.stroke();
+}
+const leftTail = [projectedVerts [22], projectedVerts [23], projectedVerts [25], projectedVerts [24]];
+const rightTail = [projectedVerts [26], projectedVerts [27], projectedVerts [29], projectedVerts [28]];
+if (leftTail.every(Boolean) && rightTail.every(Boolean)) {
+if (car.isBraking) {
+ctx.save();
+ctx.fillStyle = '#ffffff';
+ctx.shadowColor = '#ffffff';
+ctx.shadowBlur = 14;
+for (const quad of [leftTail, rightTail]) {
+ctx.beginPath();
+ctx.moveTo(quad [0].x, quad [0].y);
+ctx.lineTo(quad [1].x, quad [1].y);
+ctx.lineTo(quad [2].x, quad [2].y);
+ctx.lineTo(quad [3].x, quad [3].y);
+ctx.closePath();
+ctx.fill();
+}
+ctx.restore();
+} else {
+ctx.strokeStyle = '#ffffff';
+ctx.lineWidth = 1.2;
+for (const quad of [leftTail, rightTail]) {
+const midL_y = (quad [0].y + quad [3].y) * 0.5;
+const midR_y = (quad [1].y + quad [2].y) * 0.5;
+ctx.beginPath();
+ctx.moveTo(quad [0].x, midL_y);
+ctx.lineTo(quad [1].x, midR_y);
+ctx.stroke();
+}
+}
+}
+if (car.backfireTimer > 0) {
+const flameLen = 10 + Math.random() * 14;
+const baseW = toWorld(10.5, 4.8, -38.8);
+const tipW = toWorld(10.5 + (Math.random() - 0.5) * 2.5, 4.8 + (Math.random() - 0.5) * 2, -38.8 - flameLen);
+const sideLW = toWorld(8.6, 4.8, -41.5);
+const sideRW = toWorld(12.4, 4.8, -41.5);
+const pBase = project3D(baseW.x, baseW.y, baseW.z);
+const pTip = project3D(tipW.x, tipW.y, tipW.z);
+const pSideL = project3D(sideLW.x, sideLW.y, sideLW.z);
+const pSideR = project3D(sideRW.x, sideRW.y, sideRW.z);
+if (pBase && pTip && pSideL && pSideR) {
+ctx.save();
+ctx.fillStyle = '#ffffff';
+ctx.strokeStyle = '#ffffff';
+ctx.shadowColor = '#ffffff';
+ctx.shadowBlur = 16;
+ctx.lineWidth = 1.5;
+ctx.beginPath();
+ctx.moveTo(pBase.x, pBase.y);
+ctx.lineTo(pSideL.x, pSideL.y);
+ctx.lineTo(pTip.x, pTip.y);
+ctx.lineTo(pSideR.x, pSideR.y);
+ctx.closePath();
+ctx.fill();
+ctx.stroke();
+ctx.restore();
+}}
+}
+let lastTime = performance.now();
+function loop(now) {
+const dt = Math.min(0.05, (now - lastTime) / 1000);
+lastTime = now;
+if (gameState === 'MENU') {
+const t = now * 0.0005;
+car.x = trackPoints [2].x;
+car.y = trackPoints [2].y;
+car.z = trackPoints [2].z;
+car.heading = trackPoints [2].heading;
+rival.progress = 11;
+updateRivalState(0, true);
+camera.yaw = car.heading + Math.sin(t) * 0.35;
+camera.x = car.x - Math.sin(camera.yaw) * 122;
+camera.z = car.z - Math.cos(camera.yaw) * 122;
+camera.y = car.y + 48;
+} else {
+updatePhysics(dt);
+}
+render();
+requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
 })();
 </script>
 </body>
 </html>
+
