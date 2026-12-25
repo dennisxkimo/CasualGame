@@ -154,7 +154,6 @@ let currentScale = 1;
 function resizeGame() {
   const winW = window.innerWidth;
   const winH = window.innerHeight;
-  // 留一點極小邊距確保外框完整顯示
   const scaleX = (winW - 8) / LOGICAL_WIDTH;
   const scaleY = (winH - 8) / LOGICAL_HEIGHT;
   currentScale = Math.min(scaleX, scaleY);
@@ -178,6 +177,7 @@ function getCanvasLogicalPos(clientX, clientY) {
 // 遊戲核心常數與狀態
 // ==========================================
 const GRAVITY = 0.25;
+const ARROW_TIME_SCALE = 0.75; // 弓箭飛行 0.75 倍速
 const BASE_GROUND_Y = 420;
 const MAX_ARROWS = 10;
 const MAX_POWER = 35;
@@ -863,7 +863,7 @@ window.addEventListener('mouseup', () => {
   handlePointerEnd();
 });
 
-// 手機觸控事件 (支援在畫面上按住並拖出畫布邊界外依然順暢瞄準)
+// 手機觸控事件
 canvas.addEventListener('touchstart', (e) => {
   if (e.touches.length > 0) {
     e.preventDefault();
@@ -911,11 +911,12 @@ function shootArrow(shooter, angle, power) {
 
   updateUI();
 
+  // 弓箭飛行放慢 0.75 倍速，重力同步乘上 0.75^2 以保持完全相同的拋物線軌跡
   flyingArrow = {
     x: startX,
     y: startY,
-    vx: Math.cos(angle) * power,
-    vy: Math.sin(angle) * power,
+    vx: Math.cos(angle) * power * ARROW_TIME_SCALE,
+    vy: Math.sin(angle) * power * ARROW_TIME_SCALE,
     angle: angle,
     owner: shooter
   };
@@ -1017,7 +1018,6 @@ function drawAimGuide() {
     }
     ctx.stroke();
 
-    // 在上次虛線尾端旁標示上次的角度與力道數值
     ctx.font = 'bold 13px sans-serif';
     ctx.fillStyle = '#FFD700';
     ctx.strokeStyle = 'rgba(0, 0, 0, 0.8)';
@@ -1038,7 +1038,6 @@ function drawAimGuide() {
   const curDeg = Math.round(-angle * (180 / Math.PI));
   const curPowerPct = Math.round((power / MAX_POWER) * 100);
 
-  // 繪製手指/滑鼠拉動指示線，手機觸控時更直覺
   ctx.save();
   ctx.strokeStyle = 'rgba(255, 235, 59, 0.45)';
   ctx.lineWidth = 3;
@@ -1048,7 +1047,6 @@ function drawAimGuide() {
   ctx.lineTo(dragCurrent.x + camera.x, dragCurrent.y);
   ctx.stroke();
 
-  // 顯示當前拖曳角度與力道數值
   ctx.font = 'bold 14px sans-serif';
   ctx.fillStyle = '#FFFFFF';
   ctx.strokeStyle = 'rgba(0, 0, 0, 0.85)';
@@ -1144,7 +1142,7 @@ function update() {
       let a = flyingArrow;
       a.x += a.vx;
       a.y += a.vy;
-      a.vy += GRAVITY;
+      a.vy += GRAVITY * ARROW_TIME_SCALE * ARROW_TIME_SCALE;
       a.angle = Math.atan2(a.vy, a.vx);
 
       drawFlyingArrow(a.x, a.y, a.angle);
@@ -1158,8 +1156,8 @@ function update() {
           playHitCrowSound();
           c.state = 'FALLING';
           
-          c.vx = c.vx * 0.35 + a.vx * 0.32;
-          c.vy = a.vy * 0.32 + 1.2;
+          c.vx = c.vx * 0.35 + (a.vx / ARROW_TIME_SCALE) * 0.32;
+          c.vy = (a.vy / ARROW_TIME_SCALE) * 0.32 + 1.2;
 
           const offsetX = a.x - c.x;
           const offsetY = a.y - c.y;
@@ -1187,7 +1185,7 @@ function update() {
       if (!hitCrow && flyingArrow) {
         if (checkHitCharacter(a, target)) {
           flyingArrow = null;
-          hitCharacter(target, a.x, a.y, a.vx, a.vy, true, a.angle);
+          hitCharacter(target, a.x, a.y, a.vx / ARROW_TIME_SCALE, a.vy / ARROW_TIME_SCALE, true, a.angle);
         } 
         else {
           const tipX = a.x + Math.cos(a.angle) * (16 * CHAR_SCALE);
