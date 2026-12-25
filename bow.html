@@ -187,6 +187,7 @@ let gameState = 'START_SCREEN';
 let isDragging = false;
 let dragStart = { x: 0, y: 0 };
 let dragCurrent = { x: 0, y: 0 };
+let lastPlayerShot = null; // 記錄玩家上次射擊的角度與力道
 
 let camera = {
   x: 0,
@@ -369,6 +370,7 @@ function startGame() {
 
   flyingArrow = null;
   trackedCrow = null;
+  lastPlayerShot = null;
   stuckArrows = [];
   bloodParticles = [];
   bloodStains = [];
@@ -798,7 +800,7 @@ function spawnBlood(x, y, vx, vy) {
       x: x,
       y: y,
       vx: Math.cos(spreadAngle) * speed * (Math.random() > 0.3 ? 0.55 : -0.4),
-      vy: Math.sin(spreadAngle) * speed - Math.random() * 3.5,
+      vy: Math.sin(spreadAngle) * speed - Math.random() * 3,
       radius: Math.random() * 3.2 + 1.5
     });
   }
@@ -889,14 +891,29 @@ function shootArrow(shooter, angle, power) {
   playShootSound();
   gameState = 'FLYING';
   trackedCrow = null;
-  updateUI();
 
   const offset = 28 * CHAR_SCALE;
   const shoulderOffset = 72 * CHAR_SCALE;
+  const startX = shooter.x + Math.cos(angle) * offset;
+  const startY = (shooter.y - shoulderOffset) + Math.sin(angle) * offset;
+
+  // 記錄玩家上次射擊的角度與力道，供下次瞄準顯示虛線參考
+  if (shooter === player) {
+    lastPlayerShot = {
+      angle: angle,
+      power: power,
+      deg: Math.round(-angle * (180 / Math.PI)),
+      powerPct: Math.round((power / MAX_POWER) * 100),
+      startX: startX,
+      startY: startY
+    };
+  }
+
+  updateUI();
 
   flyingArrow = {
-    x: shooter.x + Math.cos(angle) * offset,
-    y: (shooter.y - shoulderOffset) + Math.sin(angle) * offset,
+    x: startX,
+    y: startY,
     vx: Math.cos(angle) * power,
     vy: Math.sin(angle) * power,
     angle: angle,
@@ -977,12 +994,49 @@ function drawEnvironmentAndTerrain() {
 }
 
 function drawAimGuide() {
-  if (!isDragging || gameState !== 'PLAYER_AIM') return;
+  if (gameState !== 'PLAYER_AIM') return;
+
+  // 1. 繪製上次射擊的角度與力道虛線軌跡
+  if (lastPlayerShot) {
+    let prevX = lastPlayerShot.startX;
+    let prevY = lastPlayerShot.startY;
+    let prevVx = Math.cos(lastPlayerShot.angle) * lastPlayerShot.power;
+    let prevVy = Math.sin(lastPlayerShot.angle) * lastPlayerShot.power;
+
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255, 215, 0, 0.55)';
+    ctx.lineWidth = 2.5;
+    ctx.setLineDash([6, 6]);
+    ctx.beginPath();
+    ctx.moveTo(prevX, prevY);
+    for (let i = 0; i < 24; i++) {
+      prevX += prevVx;
+      prevY += prevVy;
+      prevVy += GRAVITY;
+      ctx.lineTo(prevX, prevY);
+    }
+    ctx.stroke();
+
+    // 在上次虛線尾端旁標示上次的角度與力道數值
+    ctx.font = 'bold 13px sans-serif';
+    ctx.fillStyle = '#FFD700';
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.8)';
+    ctx.lineWidth = 3;
+    const lastLabel = `上次：${lastPlayerShot.deg}° / ${lastPlayerShot.powerPct}%`;
+    ctx.strokeText(lastLabel, prevX + 8, prevY);
+    ctx.fillText(lastLabel, prevX + 8, prevY);
+    ctx.restore();
+  }
+
+  // 2. 繪製當前手指/滑鼠拉動與瞄準預覽線
+  if (!isDragging) return;
 
   const dx = dragStart.x - dragCurrent.x;
   const dy = dragStart.y - dragCurrent.y;
   const power = Math.min(Math.hypot(dx, dy) * 0.16, MAX_POWER);
   const angle = Math.atan2(dy, dx);
+  const curDeg = Math.round(-angle * (180 / Math.PI));
+  const curPowerPct = Math.round((power / MAX_POWER) * 100);
 
   // 繪製手指/滑鼠拉動指示線，手機觸控時更直覺
   ctx.save();
@@ -990,9 +1044,18 @@ function drawAimGuide() {
   ctx.lineWidth = 3;
   ctx.setLineDash([6, 6]);
   ctx.beginPath();
-  ctx.moveTo(dragStart.x, dragStart.y);
-  ctx.lineTo(dragCurrent.x, dragCurrent.y);
+  ctx.moveTo(dragStart.x + camera.x, dragStart.y);
+  ctx.lineTo(dragCurrent.x + camera.x, dragCurrent.y);
   ctx.stroke();
+
+  // 顯示當前拖曳角度與力道數值
+  ctx.font = 'bold 14px sans-serif';
+  ctx.fillStyle = '#FFFFFF';
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.85)';
+  ctx.lineWidth = 3;
+  const curLabel = `目前：${curDeg}° / ${curPowerPct}%`;
+  ctx.strokeText(curLabel, player.x - 36, player.y - 98);
+  ctx.fillText(curLabel, player.x - 36, player.y - 98);
   ctx.restore();
 
   const offset = 28 * CHAR_SCALE;
